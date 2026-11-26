@@ -93,7 +93,7 @@ class SongTimeline internal constructor(
  * 每个 tick 开始时的速度，末尾元素保存曲尾速度，供播放与时间显示共用。
  * Tempo Changer 自所在 tick 起生效，同 tick 按层顺序取最后一条。
  */
-internal fun buildTickTempos(
+fun buildTickTempos(
     song: NbsSong,
     logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ): FloatArray {
@@ -130,7 +130,7 @@ internal fun buildTickTempos(
 /**
  * 把谱面展平为混音时间线
  */
-internal fun buildTimeline(
+fun buildTimeline(
     song: NbsSong,
     sounds: Map<Int, InstrumentSound> = emptyMap(),
     logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
