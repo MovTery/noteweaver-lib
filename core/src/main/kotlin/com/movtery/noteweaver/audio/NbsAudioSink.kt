@@ -12,7 +12,7 @@ package com.movtery.noteweaver.audio
  * 契约要点：
  * - [writeBlocking] 应阻塞到帧被设备接受，混音线程的实时节奏依赖它做背压。
  * - [flush] 之后 [consumedFrames] 归零，随后的写入视为新流起点；
- *   混音线程以 flush 重建墙钟锚定基准。
+ *   混音线程同时重置写/读游标。
  * - [release] 之后所有方法都必须是安全的空操作，且不得重新打开设备。
  */
 interface NbsAudioSink {
@@ -24,8 +24,8 @@ interface NbsAudioSink {
     val consumedFrames: Long
 
     /**
-     * 满缓冲时的稳态深度（帧）。
-     * 混音线程用它武装墙钟锚定；延迟创建设备的实现应在创建后更新此值。
+     * 设备缓冲容量（帧），仅用于描述实际输出配置。
+     * 延迟创建设备的实现应在创建后更新；容量与播放头读数不参与谱面调度。
      */
     val capacityFrames: Long
 

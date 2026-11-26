@@ -13,10 +13,9 @@ import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
 import org.junit.Test
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.pow
 
-/** 混音核心的纯 JVM 测试：调度、循环、状态机、限幅、声部预算与墙钟锚定 */
+/** 混音核心的纯 JVM 测试：调度、循环、状态机、限幅与声部上限 */
 class NbsMixerCoreTest {
 
     private val sampleRate get() = SongTimeline.OUTPUT_RATE
@@ -63,10 +62,9 @@ class NbsMixerCoreTest {
         samples: Map<Int, DecodedSample?> = mapOf(0 to sample()),
         autoPlay: Boolean = true,
         maxVoices: Int = NbsMixerCore.DEFAULT_MAX_VOICES,
-        leadCapacity: Long = 0L,
         states: MutableList<NbsPlaybackState>? = null
     ): NbsMixerCore {
-        val core = NbsMixerCore({ states?.add(it) }, maxVoices, leadCapacity)
+        val core = NbsMixerCore({ states?.add(it) }, maxVoices)
         core.handleCommand(LoadCommand(buildTimeline(song), samples, autoPlay))
         return core
     }
@@ -508,45 +506,24 @@ class NbsMixerCoreTest {
     }
 
     @Test
-    fun `budget shrinks under overload but tempo keeps pace`() {
-        // 预算目标压到 1ns 迫使预算收缩到下限：代价是裁 voice，调度游标仍按块精确推进
-        val core = core(
-            song(lengthTicks = 200, layers = denseLayers(128, 0..0)),
-            samples = mapOf(0 to sample(frames = 48_000)),
-            maxVoices = 128
-        )
-        core.budgetTargetNs = 1L
-
-        for (block in 1..8) {
-            renderBlock(core)
-            assertEquals("tempo must not drag at block $block", block * blockFrames.toLong(), core.songFrame)
-            assertTrue("voices ${core.voices.size} over budget ${core.voiceBudget}", core.voices.size <= core.voiceBudget)
+    fun `dense polyphony is preserved up to the hard voice limit`() {
+        val layers = (0 until 128).associateWith { layer ->
+            NbsLayer(layer, "", 100, 100, mapOf(0 to note()))
         }
-
-        assertEquals(min(NbsMixerCore.BUDGET_FLOOR, 128), core.voiceBudget)
-        assertEquals(128, core.triggeredNotes) // 起音调度不受预算影响
-        assertEquals(0, core.skippedEvents) // 未消费，锚定不触发
-    }
-
-    @Test
-    fun `budget recovers toward ceiling when render cost is low`() {
         val core = core(
-            song(lengthTicks = 200, layers = denseLayers(128, 0..0)),
+            song(lengthTicks = 200, layers = layers),
             samples = mapOf(0 to sample(frames = 48_000)),
             maxVoices = 128
         )
-        core.budgetTargetNs = 1L
+
         renderBlocks(core, 8)
-        assertTrue("budget should floor, got ${core.voiceBudget}", core.voiceBudget <= NbsMixerCore.BUDGET_FLOOR)
 
-        // 余量充足（目标放到极大）：预算逐块回升向上限
-        core.budgetTargetNs = Long.MAX_VALUE
-        renderBlocks(core, 20)
-
-        assertEquals(128, core.voiceBudget)
+        assertEquals(128, core.triggeredNotes)
+        assertEquals(128, core.voices.size)
+        assertEquals(8 * blockFrames.toLong(), core.songFrame)
     }
 
-    /** 锚定测试通用谱面：tempo 10（4800 帧/tick），tick 帧位 0 / 9600 / 24000 / 28800 */
+    /** 变速测试谱面：tempo 10（4800 帧/tick），tick 帧位 0 / 9600 / 24000 / 28800 */
     private fun anchorSong() = song(
         lengthTicks = 40,
         layers = mapOf(
@@ -556,58 +533,20 @@ class NbsMixerCoreTest {
         )
     )
 
-    /** 建立稳态缓冲深度：逐块渲染，每块后令消费游标落在满缓冲处（written - 19200） */
-    private fun renderSteady(core: NbsMixerCore, blocks: Int) {
-        repeat(blocks) {
-            renderBlock(core)
-            core.consumedFrames = core.writtenFrames - 19_200
-        }
-    }
-
     @Test
-    fun `anchor fast forwards when lead dips below steady floor`() {
-        // leadCapacity 19200（8 块缓冲）：稳态建立后制造 300ms 供给赤字，
-        // 快进量 = 稳态下沿与当前深度之差，跳过区间内的事件不再触发（节拍优先）
-        val core = core(anchorSong(), leadCapacity = 19_200L)
-        renderSteady(core, 10)
-        assertEquals(2, core.triggeredNotes) // tick 0、tick 2 已触发
-        assertEquals(0, core.skippedEvents)
-
-        core.consumedFrames += 14_400 // lead 19200 → 4800，跌破下沿 14400
-        renderBlock(core)
-
-        // jump = 14400 - 4800 = 9600（200ms）：tick 5（帧 24000）、tick 6（帧 28800）被跳过
-        assertEquals((10 * blockFrames + 9_600 + blockFrames).toLong(), core.songFrame)
-        assertEquals(11 * blockFrames.toLong(), core.outputFrames)
-        assertEquals(core.writtenFrames - 9_600, core.outputFrames)
-        assertEquals(2, core.skippedEvents)
+    fun `device consumption jitter does not change song schedule`() {
+        val core = core(anchorSong())
+        renderBlocks(core, 10)
         assertEquals(2, core.triggeredNotes)
+
+        // 播放头读数的大步进只影响可听进度，不得跳过尚未输出的谱面事件
+        core.consumedFrames += 14_400
+        renderBlocks(core, 3)
+
+        assertEquals(13 * blockFrames.toLong(), core.songFrame)
+        assertEquals(13 * blockFrames.toLong(), core.outputFrames)
+        assertEquals(4, core.triggeredNotes)
         assertEquals(MixState.PLAYING, core.mixState)
-    }
-
-    @Test
-    fun `anchor stays idle when lead dips within tolerance`() {
-        val core = core(anchorSong(), leadCapacity = 19_200L)
-        renderSteady(core, 10)
-
-        core.consumedFrames += 2_400 // lead 16800，仍在下沿 14400 之上
-        renderBlock(core)
-
-        assertEquals(11 * blockFrames.toLong(), core.songFrame) // 恰好推进一块，无快进
-        assertEquals(0, core.skippedEvents)
-    }
-
-    @Test
-    fun `anchor stays idle before the lead reaches steady state`() {
-        // 流刚起步、缓冲未满：不武装，深度异常也不跳（避免开局误跳过开头音符）
-        val core = core(anchorSong(), leadCapacity = 19_200L)
-        renderBlocks(core, 2)
-        core.consumedFrames = core.writtenFrames + 4_800 // lead = -4800，若武装必触发
-
-        renderBlock(core)
-
-        assertEquals(3 * blockFrames.toLong(), core.songFrame)
-        assertEquals(0, core.skippedEvents)
     }
 
     @Test
@@ -683,16 +622,14 @@ class NbsMixerCoreTest {
     }
 
     @Test
-    fun `load clears fault state and lead capacity is feedback driven`() {
+    fun `load clears fault state`() {
         val states = mutableListOf<NbsPlaybackState>()
-        val core = NbsMixerCore({ states += it }, leadCapacity = 19_200L)
+        val core = NbsMixerCore(onState = { states += it })
         val song = song(tempo = 10f, lengthTicks = 100, layers = denseLayers(1, 0..99))
         core.handleCommand(
             LoadCommand(buildTimeline(song), mapOf(0 to sample()), autoPlay = true)
         )
 
-        // 延迟创建设备的真实容量由混音线程回传
-        core.leadCapacityFrames = 48_000L
         val block = renderOnly(core)
         repeat(NbsMixerCore.WRITE_FAULT_LIMIT) {
             core.renderBlock(block)

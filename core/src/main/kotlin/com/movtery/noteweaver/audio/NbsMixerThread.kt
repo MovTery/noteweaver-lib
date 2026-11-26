@@ -8,7 +8,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "NbsMixer"
-private const val TELEMETRY_BLOCKS = 20
 
 /**
  * NBS 混音引擎的执行线程：单线程编排 [NbsMixerCore]（调度与混音）与 [NbsAudioSink]（物理输出），
@@ -16,8 +15,8 @@ private const val TELEMETRY_BLOCKS = 20
  * 开播先于写入（新轨道以空缓冲启动，避免路由激活期间预写缓冲被设备丢弃）；
  * 自然播完后等缓冲排空再暂停设备，曲尾余音不被截断。
  *
- * [sink] 的释放只发生在 [run] 的 finally 中：无论命令、异常还是 [requestStop]，
- * 设备资源都由混音线程单点收回。平台可以通过 [configureAudioThread] 设置实时音频线程优先级。
+ * 阻塞写提供实时背压；部分写入的剩余 PCM 会保留并续写，不会用下一块覆盖。
+ * 设备通常在本线程退出的 finally 中释放，engine 的 join 超时兜底也可从调用线程释放。
  */
 internal class NbsMixerThread(
     private val sink: NbsAudioSink,
@@ -31,16 +30,12 @@ internal class NbsMixerThread(
     @Volatile
     private var running = true
 
-    internal val core = NbsMixerCore(onState, maxVoices, sink.capacityFrames)
+    internal val core = NbsMixerCore(onState, maxVoices)
 
     private val pcmBuffer = ShortArray(SongTimeline.BLOCK_FRAMES * SongTimeline.CHANNELS)
 
-    // 渲染健康遥测（1 秒一条）：块耗时分布、并发峰值、缓冲深度下沿
-    private var telemetryBlocks = 0
-    private var telemetryCostNs = 0L
-    private var telemetryCostMaxNs = 0L
-    private var telemetryVoicesPeak = 0
-    private var telemetryLeadMin = Long.MAX_VALUE
+    /** 已渲染但尚未被设备完整接受的帧数；非零时先续写，不渲染下一块。 */
+    private var pendingFrames = 0
 
     /** 投递命令；同类的效果/音量命令做合并去重，避免连续拖动滑块时积压过期配置。 */
     fun submit(command: PlayerCommand) {
@@ -71,21 +66,31 @@ internal class NbsMixerThread(
                 if (core.isPlaying) {
                     drainCommands()
                     if (!core.isPlaying) continue
-                    // 延迟创建的设备容量可能在开播后才确定，每块回传给墙钟锚定
-                    core.leadCapacityFrames = sink.capacityFrames
                     // 先开播再写入：新轨道以空缓冲启动，音频路由激活期间不存在可被设备
                     // 丢弃的预写数据（已开播的轨道上这是廉价空操作），随后阻塞写自然节流
                     sink.ensureStarted()
-                    val renderStart = System.nanoTime()
-                    core.renderBlock(pcmBuffer)
-                    val renderCostNs = System.nanoTime() - renderStart
-                    val written = sink.writeBlocking(pcmBuffer, SongTimeline.BLOCK_FRAMES)
+                    if (pendingFrames == 0) {
+                        core.renderBlock(pcmBuffer)
+                        pendingFrames = SongTimeline.BLOCK_FRAMES
+                    }
+                    val written = sink.writeBlocking(pcmBuffer, pendingFrames)
+                        .coerceIn(0, pendingFrames)
                     core.consumedFrames = sink.consumedFrames
                     core.onBlockWritten(written)
+                    if (written in 1..<pendingFrames) {
+                        // 把未接受的尾段移到缓冲区起点，下一次写从断点继续
+                        System.arraycopy(
+                            pcmBuffer,
+                            written * SongTimeline.CHANNELS,
+                            pcmBuffer,
+                            0,
+                            (pendingFrames - written) * SongTimeline.CHANNELS
+                        )
+                    }
+                    pendingFrames -= written
                     core.emitState()
                     // 故障后设备可能仍停在播放态，暂停它，避免半死设备继续占用路由
                     if (core.mixState == MixState.FAULT && sink.started) sink.pause()
-                    collectTelemetry(renderCostNs)
                 } else {
                     // 自然播完后：等实际写入设备的音频排空再暂停设备
                     if (sink.started && sink.consumedFrames >= core.outputFrames) {
@@ -116,20 +121,6 @@ internal class NbsMixerThread(
         }
     }
 
-    private fun collectTelemetry(renderCostNs: Long) {
-        telemetryCostNs += renderCostNs
-        if (renderCostNs > telemetryCostMaxNs) telemetryCostMaxNs = renderCostNs
-        if (core.voices.size > telemetryVoicesPeak) telemetryVoicesPeak = core.voices.size
-        val lead = core.writtenFrames - core.consumedFrames
-        if (lead < telemetryLeadMin) telemetryLeadMin = lead
-        if (++telemetryBlocks < TELEMETRY_BLOCKS) return
-        telemetryBlocks = 0
-        telemetryCostNs = 0L
-        telemetryCostMaxNs = 0L
-        telemetryVoicesPeak = 0
-        telemetryLeadMin = Long.MAX_VALUE
-    }
-
     private fun applyCommand(command: PlayerCommand) {
         if (command is ReleaseCommand) {
             requestStop()
@@ -139,6 +130,7 @@ internal class NbsMixerThread(
             SinkOp.NONE -> Unit
             SinkOp.PAUSE -> sink.pause()
             SinkOp.FLUSH -> {
+                pendingFrames = 0
                 sink.pause()
                 sink.flush()
             }

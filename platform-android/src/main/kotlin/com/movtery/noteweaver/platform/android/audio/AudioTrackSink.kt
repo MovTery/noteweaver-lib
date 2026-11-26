@@ -148,7 +148,7 @@ class AudioTrackSink internal constructor(
     @Volatile
     private var released = false
 
-    /** 实际设备缓冲建立后，按真实容量更新；混音线程每块回传给墙钟锚定。 */
+    /** 实际设备缓冲建立后，按真实容量更新。 */
     @Volatile
     override var capacityFrames: Long = SongTimeline.BLOCK_FRAMES * bufferBlocks.toLong()
         private set

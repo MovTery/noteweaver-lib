@@ -31,14 +31,23 @@ import java.util.concurrent.locks.LockSupport
 /** 引擎级集成测试：真实混音线程 + 假 PCM 输出与假解码器，覆盖装载即播到释放的全流程 */
 class NbsPlayerEngineTest {
 
-    /** 假 PCM 输出：写入即记账（缓冲深度恒 0，不会武装锚定），按块延时模拟设备节流 */
-    private class FakeSink(private val writeDelayMs: Long = 2) : NbsAudioSink {
+    /** 假 PCM 输出：写入即记账，按块延时模拟设备节流；可限制单次接受帧数。 */
+    private class FakeSink(
+        private val writeDelayMs: Long = 2,
+        private val maxFramesPerWrite: Int = Int.MAX_VALUE
+    ) : NbsAudioSink {
+        init {
+            require(maxFramesPerWrite > 0)
+        }
+
         override var consumedFrames = 0L
             private set
         override val capacityFrames: Long = 19_200L
         override var started = false
             private set
         var totalWritten = 0L
+            private set
+        var pcmHash = 1L
             private set
         val flushCount = AtomicInteger(0)
         var writeCalls = 0
@@ -51,9 +60,13 @@ class NbsPlayerEngineTest {
             writeCalls++
             if (failWrites) return 0
             Thread.sleep(writeDelayMs)
-            totalWritten += frameCount
-            consumedFrames += frameCount
-            return frameCount
+            val written = minOf(frameCount, maxFramesPerWrite)
+            totalWritten += written
+            consumedFrames += written
+            for (index in 0 until written * SongTimeline.CHANNELS) {
+                pcmHash = pcmHash * 31 + (pcm[index].toInt() and 0xFFFF)
+            }
+            return written
         }
 
         override fun ensureStarted() {
@@ -163,6 +176,31 @@ class NbsPlayerEngineTest {
         val endFrame = (40 * SongTimeline.OUTPUT_RATE / 10.0).toLong()
         assertTrue("written ${sink.totalWritten} >= endFrame $endFrame", sink.totalWritten >= endFrame)
         engine.release()
+    }
+
+    @Test
+    fun `partial writes preserve the exact PCM sequence`() = runBlocking {
+        val fullSink = FakeSink(writeDelayMs = 0)
+        val partialSink = FakeSink(writeDelayMs = 0, maxFramesPerWrite = 600)
+        val fullEngine = engine(fullSink)
+        val partialEngine = engine(partialSink)
+        val (song, sounds) = song(8)
+
+        try {
+            fullEngine.load(song, sounds, autoPlay = true)
+            withTimeout(10_000) { fullEngine.state.first { it.naturalEndSequence == 1L } }
+            partialEngine.load(song, sounds, autoPlay = true)
+            withTimeout(10_000) { partialEngine.state.first { it.naturalEndSequence == 1L } }
+
+            val expectedFrames = (8 * SongTimeline.OUTPUT_RATE / 10 + SongTimeline.TAIL_FRAMES).toLong()
+            assertEquals(expectedFrames, partialSink.totalWritten)
+            assertEquals(fullSink.totalWritten, partialSink.totalWritten)
+            assertEquals(fullSink.pcmHash, partialSink.pcmHash)
+            assertTrue(partialSink.writeCalls > fullSink.writeCalls)
+        } finally {
+            fullEngine.release()
+            partialEngine.release()
+        }
     }
 
     @Test
