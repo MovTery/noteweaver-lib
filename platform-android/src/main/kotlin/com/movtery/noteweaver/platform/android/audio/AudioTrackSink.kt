@@ -155,6 +155,7 @@ class AudioTrackSink internal constructor(
 
     private var consumed = 0L
     private var lastHead = 0
+    private var lastHeadDelta = 0L
     private var lastUnderruns = 0
 
     @Volatile
@@ -179,7 +180,7 @@ class AudioTrackSink internal constructor(
                 break
             }
             if (written <= 0) {
-                logger.warning(TAG, "AudioTrack.write error: $written, dropping rest of block")
+                logger.warning(TAG, "AudioTrack.write error: $written, returning accepted frames")
                 break
             }
             offset += written
@@ -191,7 +192,8 @@ class AudioTrackSink internal constructor(
             logger.warning(
                 TAG,
                 "AudioTrack underrun x${underruns - lastUnderruns} " +
-                    "(total $underruns): buffer starved"
+                    "(total $underruns): buffer starved; " +
+                    "last head advance=$lastHeadDelta frames (~${lastHeadDelta / 48}ms)"
             )
             lastUnderruns = underruns
         }
@@ -222,6 +224,7 @@ class AudioTrackSink internal constructor(
             // flush 后播放头行为无保证，以当前读数作为新流基准；读取失败保留旧基准
             output.headPosition.takeIf { it >= 0 }?.let { lastHead = it }
             consumed = 0L
+            lastHeadDelta = 0L
             lastUnderruns = output.underruns
         }
     }
@@ -237,6 +240,7 @@ class AudioTrackSink internal constructor(
         output?.release()
         consumed = 0L
         lastHead = 0
+        lastHeadDelta = 0L
         lastUnderruns = 0
     }
 
@@ -244,13 +248,7 @@ class AudioTrackSink internal constructor(
         val head = output.headPosition
         if (head < 0) return // 读取失败：保持基准不动，消费游标不前进也不回退
         val delta = (head - lastHead).toLong() and 0xFFFFFFFFL
-        if (delta > SongTimeline.BLOCK_FRAMES * 4L) {
-            logger.warning(
-                TAG,
-                "playback head jumped $delta frames (~${delta / 48}ms): " +
-                    "device skipped buffered audio"
-            )
-        }
+        lastHeadDelta = delta
         consumed += delta
         lastHead = head
     }

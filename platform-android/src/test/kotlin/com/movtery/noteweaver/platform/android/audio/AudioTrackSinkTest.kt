@@ -4,6 +4,7 @@
 package com.movtery.noteweaver.platform.android.audio
 
 import com.movtery.noteweaver.audio.SongTimeline
+import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertFalse
 import junit.framework.TestCase.assertTrue
@@ -55,11 +56,24 @@ class AudioTrackSinkTest {
         }
     }
 
+    private class RecordingLogger : NoteWeaverLogger {
+        val warnings = mutableListOf<String>()
+
+        override fun info(tag: String, message: String) = Unit
+
+        override fun warning(tag: String, message: String) {
+            warnings += message
+        }
+    }
+
     private val blockFrames = SongTimeline.BLOCK_FRAMES
 
-    private fun sinkFor(handle: FakeHandle?): Pair<AudioTrackSink, CountingFactory> {
+    private fun sinkFor(
+        handle: FakeHandle?,
+        logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
+    ): Pair<AudioTrackSink, CountingFactory> {
         val factory = CountingFactory(handle)
-        return AudioTrackSink(bufferBlocks = 4, deviceFactory = factory) to factory
+        return AudioTrackSink(bufferBlocks = 4, deviceFactory = factory, logger = logger) to factory
     }
 
     @Test
@@ -132,6 +146,27 @@ class AudioTrackSinkTest {
         sink.writeBlocking(ShortArray(blockFrames * 2), blockFrames)
         assertEquals(19_200L, sink.capacityFrames)
         assertEquals(1, factory.createCalls)
+    }
+
+    @Test
+    fun `large head advance stays quiet unless underrun increases`() {
+        val logger = RecordingLogger()
+        val handle = FakeHandle()
+        val (sink, _) = sinkFor(handle, logger)
+        sink.ensureStarted()
+
+        // 正常批量消费 220ms 缓冲不是设备故障，不应刷 WARNING
+        handle.head = 10_560
+        assertEquals(10_560L, sink.consumedFrames)
+        assertTrue(logger.warnings.isEmpty())
+
+        // 真实 underrun 保留播放头增量，辅助判断消费时序
+        handle.head += blockFrames
+        handle.underrunCount = 1
+        sink.writeBlocking(ShortArray(blockFrames * 2), blockFrames)
+
+        assertEquals(1, logger.warnings.size)
+        assertTrue(logger.warnings.single().contains("last head advance=$blockFrames"))
     }
 
     @Test
