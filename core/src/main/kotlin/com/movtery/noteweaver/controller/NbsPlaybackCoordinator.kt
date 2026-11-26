@@ -331,6 +331,17 @@ class NbsPlaybackCoordinator(
                             controller.setLoopEnabled(
                                 _state.value.playbackMode == NoteWeaverPlaybackMode.SONG_LOOP
                             )
+                            // 装载期间切入 SHUFFLE 的曲目在此补记会话，
+                            // 否则它仍是待播池成员，曲尾立即重复抽到
+                            if (_state.value.playbackMode == NoteWeaverPlaybackMode.SHUFFLE &&
+                                entry.path() !in shufflePlayedPaths
+                            ) {
+                                trimShuffleForward()
+                                shuffleHistory += entry
+                                shuffleHistoryIndex = shuffleHistory.lastIndex
+                                shufflePlayedPaths += entry.path()
+                                shuffleBag.removeAll { it.path() == entry.path() }
+                            }
                             if (_state.value.playRequested) controller.play()
                         } else if (automatic) {
                             if (!_state.value.playRequested) return@withLock
@@ -371,9 +382,15 @@ class NbsPlaybackCoordinator(
         shuffleHistoryIndex = -1
     }
 
-    /** 曲库变化时同步 bag：移除失效/已播条目，新条目随机位置插入。 */
+    /** 曲库变化时同步 bag：同路径刷新替换为新实例，移除失效/已播条目，新条目随机位置插入。 */
     private fun reconcileShuffleBag(entries: List<NbsLibraryEntry>) {
         if (_state.value.playbackMode != NoteWeaverPlaybackMode.SHUFFLE) return
+        val byPath = entries.associateBy { it.path() }
+        // 同路径谱面刷新：以曲库新实例替换会话中的旧快照，避免继续装载旧 song
+        shuffleBag.replaceAll { byPath[it.path()] ?: it }
+        for (index in shuffleHistory.indices) {
+            byPath[shuffleHistory[index].path()]?.let { shuffleHistory[index] = it }
+        }
         val validPaths = entries.mapTo(mutableSetOf()) { it.path() }
         shuffleBag.removeAll { it.path() !in validPaths || it.path() in shufflePlayedPaths }
         val pendingPaths = shuffleBag.mapTo(mutableSetOf()) { it.path() }

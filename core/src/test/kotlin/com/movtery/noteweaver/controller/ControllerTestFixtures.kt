@@ -170,7 +170,8 @@ internal class ControllerFixture(
         soundProvider = soundProvider,
         libraryDirectory = File("library"),
         parentScope = ownedScope,
-        libraryScanner = NbsLibraryScanner { entries },
+        // 每次扫描返回快照：生产实现不复用列表实例，同路径刷新才能传播给收集者
+        libraryScanner = NbsLibraryScanner { entries.toList() },
         ioDispatcher = ioDispatcher
     )
     val coordinator = NbsPlaybackCoordinator(

@@ -55,6 +55,9 @@ class ActivityNbsPlayer @JvmOverloads constructor(
     private var playPending = false
     private var released = false
 
+    /** 互斥仲裁令牌：playLocked 时向 registry 取得，PLAYING 通知到达时据此裁决。 */
+    private var exclusiveToken = 0L
+
     /** 生命周期代际：onStop/onDestroy/release 递增；装载据此判断是否跨越停止边界。 */
     private var lifecycleEpoch = 0L
 
@@ -97,7 +100,11 @@ class ActivityNbsPlayer @JvmOverloads constructor(
                             playback.playState == NbsPlayState.PLAYING &&
                                 lifecycleStarted && !released && exclusivePlayback
                         }
-                        if (pauseOthers) NbsPlayerRegistry.pauseOthers(this@ActivityNbsPlayer)
+                        // 携带播放请求令牌仲裁：持更新令牌者获胜，避免互相暂停
+                        if (pauseOthers) {
+                            val token = synchronized(lock) { exclusiveToken }
+                            NbsPlayerRegistry.pauseOthers(this@ActivityNbsPlayer, token)
+                        }
                     }
                 }
             }
@@ -245,6 +252,10 @@ class ActivityNbsPlayer @JvmOverloads constructor(
     private fun playLocked() {
         suppressLifecycleResume = false
         playPending = true
+        // 独占播放时先取得仲裁令牌，PLAYING 通知到达后据此裁决互斥
+        if (exclusivePlayback) {
+            exclusiveToken = NbsPlayerRegistry.claimExclusive(this)
+        }
         delegate.play()
     }
 

@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -317,7 +318,7 @@ class ActivityNbsPlayerTest {
     }
 
     @Test
-    fun `registry pauses other players and unregister removes participation`() {
+    fun `registry pauses others by token and newer claim wins arbitration`() {
         val first = FakeNbsPlayer()
         val second = FakeNbsPlayer()
         try {
@@ -326,17 +327,69 @@ class ActivityNbsPlayerTest {
             first.markPlaying()
             second.markPlaying()
 
-            NbsPlayerRegistry.pauseOthers(second)
+            // 迟到的旧令牌仲裁不得暂停持更新令牌的播放器（互相暂停竞态）
+            val firstToken = NbsPlayerRegistry.claimExclusive(first)
+            val secondToken = NbsPlayerRegistry.claimExclusive(second)
+            assertTrue(secondToken > firstToken)
+            NbsPlayerRegistry.pauseOthers(first, firstToken)
+            assertEquals(0, second.pauseCount)
+
+            // 更新令牌的仲裁暂停旧播放者
+            NbsPlayerRegistry.pauseOthers(second, secondToken)
             assertEquals(1, first.pauseCount)
             assertEquals(0, second.pauseCount)
 
+            // 未声明令牌的播放器视为最旧，被任何已声明者裁决
+            val third = FakeNbsPlayer()
+            try {
+                NbsPlayerRegistry.register(third)
+                third.markPlaying()
+                NbsPlayerRegistry.pauseOthers(second, secondToken)
+                assertEquals(1, third.pauseCount)
+            } finally {
+                NbsPlayerRegistry.unregister(third)
+                third.release()
+            }
+
+            // 注销后不再参与仲裁
             NbsPlayerRegistry.unregister(first)
             first.markPlaying()
-            NbsPlayerRegistry.pauseOthers(second)
+            NbsPlayerRegistry.pauseOthers(second, secondToken)
             assertEquals(1, first.pauseCount)
         } finally {
             NbsPlayerRegistry.unregister(first)
             NbsPlayerRegistry.unregister(second)
+            first.release()
+            second.release()
+        }
+    }
+
+    @Test
+    fun `late PLAYING emission with stale token does not pause newer claim`() = runTest {
+        val first = FakeNbsPlayer()
+        val second = FakeNbsPlayer()
+        val playerA = ActivityNbsPlayer(first, exclusivePlayback = true)
+        val playerB = ActivityNbsPlayer(second, exclusivePlayback = true)
+        val ownerA = TestLifecycleOwner()
+        val ownerB = TestLifecycleOwner()
+        try {
+            playerA.attach(ownerA)
+            playerB.attach(ownerB)
+            ownerA.start()
+            ownerB.start()
+
+            playerA.play()
+            first.markPlaying()
+            playerB.play()
+            second.markPlaying() // B 的仲裁暂停 A
+            assertEquals(1, first.pauseCount)
+
+            // A 的 PLAYING 重新发出（如状态重发）：旧令牌不得暂停更新的 B
+            first.markPlayingAgain()
+            assertEquals(0, second.pauseCount)
+        } finally {
+            playerA.release()
+            playerB.release()
             first.release()
             second.release()
         }
@@ -426,6 +479,14 @@ class ActivityNbsPlayerTest {
 
         fun markPlaying() {
             _state.value = _state.value.copy(playState = NbsPlayState.PLAYING)
+        }
+
+        /** 重新发出不同的 PLAYING 状态，模拟迟到/重发的互斥仲裁 */
+        fun markPlayingAgain() {
+            _state.value = _state.value.copy(
+                playState = NbsPlayState.PLAYING,
+                playedFrames = _state.value.playedFrames + 1
+            )
         }
     }
 

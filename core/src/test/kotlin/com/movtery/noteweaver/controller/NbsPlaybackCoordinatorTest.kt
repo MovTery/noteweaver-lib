@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.io.File
 
 class NbsPlaybackCoordinatorTest {
 
@@ -378,5 +379,63 @@ class NbsPlaybackCoordinatorTest {
         assertEquals(NbsPlayState.PAUSED, fixture.controller.playback.value.playState)
         assertFalse(fixture.coordinator.state.value.playRequested)
         assertNotNull(fixture.controller.state.value.timeline)
+    }
+
+    @Test
+    fun `selection completing after switching to shuffle joins the session`() = runTest {
+        val entries = listOf(testEntry("A"), testEntry("B"), testEntry("C"))
+        val fixture = ControllerFixture(
+            this, entries, UnconfinedTestDispatcher(testScheduler)
+        )
+        advanceUntilIdle()
+
+        // 顺序模式选 B，装载挂起期间切入 SHUFFLE
+        val gate = fixture.player.gateLoad("B")
+        fixture.coordinator.selectSong(entries[1])
+        advanceUntilIdle()
+        assertNotNull(fixture.controller.state.value.loadingFile)
+        fixture.coordinator.setPlaybackMode(NoteWeaverPlaybackMode.SHUFFLE)
+        advanceUntilIdle()
+
+        gate.proceed.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("B", fixture.controller.state.value.selectedSong?.title)
+
+        // B 已补记为已播：连续下一曲只抽其余曲目，不再立即重复 B
+        val drawn = mutableSetOf<String>()
+        repeat(2) {
+            fixture.coordinator.nextSong()
+            advanceUntilIdle()
+            drawn += fixture.controller.state.value.selectedSong!!.title
+        }
+        assertEquals(setOf("A", "C"), drawn)
+    }
+
+    @Test
+    fun `shuffle session refreshes same-path entries after library reload`() = runTest {
+        val library = mutableListOf(testEntry("A"), testEntry("B"))
+        val fixture = ControllerFixture(
+            this,
+            library,
+            UnconfinedTestDispatcher(testScheduler),
+            initialMode = NoteWeaverPlaybackMode.SHUFFLE
+        )
+        advanceUntilIdle()
+        fixture.coordinator.selectSong(library[0])
+        advanceUntilIdle()
+
+        // 同路径谱面内容刷新：曲库重新扫描得到新实例
+        library[0] = NbsLibraryEntry(File("library", "A.nbs"), testSong("A2"))
+        library[1] = NbsLibraryEntry(File("library", "B.nbs"), testSong("B2"))
+        fixture.controller.refreshLibrary()
+        advanceUntilIdle()
+
+        // bag 与 history 中的旧快照都被替换，装载的是新谱面
+        fixture.coordinator.nextSong()
+        advanceUntilIdle()
+        assertEquals("B2", fixture.controller.state.value.selectedSong?.title)
+        fixture.coordinator.previousSong()
+        advanceUntilIdle()
+        assertEquals("A2", fixture.controller.state.value.selectedSong?.title)
     }
 }
