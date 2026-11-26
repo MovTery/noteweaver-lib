@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# JVM 诊断
+*.hprof
+
+# AI 开发上下文（开发期不提交；完成开发后另行编写 README.md 提交）
+docs/
+AGENTS.md
+README.md
+TASKS.md
