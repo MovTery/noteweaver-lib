@@ -71,15 +71,20 @@ internal class NbsMixerThread(
                 if (core.isPlaying) {
                     drainCommands()
                     if (!core.isPlaying) continue
+                    // 延迟创建的设备容量可能在开播后才确定，每块回传给墙钟锚定
+                    core.leadCapacityFrames = sink.capacityFrames
                     // 先开播再写入：新轨道以空缓冲启动，音频路由激活期间不存在可被设备
                     // 丢弃的预写数据（已开播的轨道上这是廉价空操作），随后阻塞写自然节流
                     sink.ensureStarted()
                     val renderStart = System.nanoTime()
                     core.renderBlock(pcmBuffer)
                     val renderCostNs = System.nanoTime() - renderStart
-                    sink.writeBlocking(pcmBuffer, SongTimeline.BLOCK_FRAMES)
+                    val written = sink.writeBlocking(pcmBuffer, SongTimeline.BLOCK_FRAMES)
                     core.consumedFrames = sink.consumedFrames
+                    core.onBlockWritten(written)
                     core.emitState()
+                    // 故障后设备可能仍停在播放态，暂停它，避免半死设备继续占用路由
+                    if (core.mixState == MixState.FAULT && sink.started) sink.pause()
                     collectTelemetry(renderCostNs)
                 } else {
                     // 自然播完后：等实际写入设备的音频排空再暂停设备

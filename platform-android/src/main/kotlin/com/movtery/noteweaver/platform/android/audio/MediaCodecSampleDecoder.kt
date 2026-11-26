@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.movtery.noteweaver.audio.DecodedSample
 import com.movtery.noteweaver.audio.NbsSampleDecoder
+import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -17,14 +18,19 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+private const val TAG = "NbsMediaCodecDecoder"
+
 /**
  * 基于 `MediaExtractor + MediaCodec` 的挂起音源解码器。
  *
  * 阻塞平台调用在 [ioDispatcher] 上执行；每次轮询都会检查协程取消，取消异常不会被
  * “解码失败返回 null” 的约定吞掉。codec 和 extractor 在成功、失败及取消路径均释放。
+ * codec 持续无任何出入队进展超过 [stallTimeoutMs] 时按解码失败放弃，不无限挂起。
  */
 class MediaCodecSampleDecoder(
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val stallTimeoutMs: Long = DEFAULT_STALL_TIMEOUT_MS,
+    private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsSampleDecoder {
 
     override suspend fun decode(file: File): DecodedSample? = withContext(ioDispatcher) {
@@ -67,11 +73,19 @@ class MediaCodecSampleDecoder(
             val info = MediaCodec.BufferInfo()
             var inputEos = false
             var outputEos = false
+            // 无进展截止：任何成功的入队/出队都会刷新；超时判定 codec 已死，按解码失败放弃
+            var lastProgress = System.nanoTime()
+            val stallNanos = stallTimeoutMs * 1_000_000L
             while (!outputEos) {
                 currentCoroutineContext().ensureActive()
+                if (System.nanoTime() - lastProgress > stallNanos) {
+                    logger.warning(TAG, "decoder stall: no codec progress in ${stallTimeoutMs}ms")
+                    return@withContext null
+                }
                 if (!inputEos) {
                     val inputIndex = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (inputIndex >= 0) {
+                        lastProgress = System.nanoTime()
                         val inputBuffer = decoder.getInputBuffer(inputIndex)!!
                         val size = extractor.readSampleData(inputBuffer, 0)
                         if (size < 0) {
@@ -99,12 +113,14 @@ class MediaCodecSampleDecoder(
                 val outputIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
                 when {
                     outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        lastProgress = System.nanoTime()
                         val outputFormat = decoder.outputFormat
                         sampleRate = outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         channels = outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     }
 
                     outputIndex >= 0 -> {
+                        lastProgress = System.nanoTime()
                         val outputBuffer = decoder.getOutputBuffer(outputIndex)!!
                         outputBuffer.position(info.offset)
                         outputBuffer.limit(info.offset + info.size)
@@ -137,5 +153,8 @@ class MediaCodecSampleDecoder(
 
     private companion object {
         const val TIMEOUT_US = 10_000L
+
+        /** 默认无进展截止 */
+        const val DEFAULT_STALL_TIMEOUT_MS = 10_000L // 10s
     }
 }

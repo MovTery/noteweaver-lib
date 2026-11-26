@@ -22,7 +22,9 @@ enum class NbsPlayState {
     /** 暂停中，进度保留。 */
     PAUSED,
     /** 已停止：自然播完，或装载后尚未开始播放。 */
-    STOPPED
+    STOPPED,
+    /** 设备故障：写入持续无进展已停止调度；手动播放或重新装载可重试设备。 */
+    ERROR
 }
 
 /** 对外播放状态 */
@@ -49,6 +51,8 @@ data class NbsPlaybackState(
     val decodedSamples: Int = 0,
     /** 谱面解析到的音源总数（解码失败者播放时静音）。 */
     val totalSamples: Int = 0,
+    /** 最近一次设备故障的原因；仅在 [NbsPlayState.ERROR] 下非空。 */
+    val error: String? = null,
 )
 
 private const val TAG = "NbsPlayer"
@@ -62,7 +66,7 @@ private const val TAG = "NbsPlayer"
  */
 class NbsPlayerEngine(
     private val bank: InstrumentSampleBank,
-    sink: NbsAudioSink,
+    private val sink: NbsAudioSink,
     configureAudioThread: () -> Unit = {},
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsPlayer {
@@ -154,14 +158,20 @@ class NbsPlayerEngine(
 
     /**
      * 终态释放：提交停止命令并等待混音线程退出（sink 在其 finally 中释放）。
-     * 等待上限 2 秒——若 [NbsAudioSink.writeBlocking] 阻塞且不响应中断，
-     * 超时返回不代表设备/线程已实际回收，调用方不得假设释放即时完成。
+     * 阻塞写不响应中断导致 join 超时时，由调用线程直接 [NbsAudioSink.release]（幂等）
+     * 解除阻塞写，混音线程随后在 finally 中退出；设备的第二次释放是空操作。
      */
     override fun release() {
         mixer.submit(ReleaseCommand)
         mixer.requestStop()
         try {
             mixer.join(2000)
+            if (mixer.isAlive) {
+                // 阻塞写不响应中断：从调用线程释放设备（幂等）解除阻塞，线程随后退出
+                logger.warning(TAG, "mixer thread did not exit in time, releasing sink from caller thread")
+                sink.release()
+                mixer.join(1000)
+            }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         }

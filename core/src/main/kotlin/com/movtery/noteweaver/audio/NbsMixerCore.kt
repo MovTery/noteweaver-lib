@@ -12,6 +12,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 private const val TAG = "NbsMixer"
+private const val WRITE_FAULT_MESSAGE = "audio device stalled: write made no progress"
 
 /** 混音内部状态 */
 enum class MixState {
@@ -26,7 +27,9 @@ enum class MixState {
     /** 尾音淡出中（仍在播放中） */
     RING_OUT,
     /** 已完成播放，停止 */
-    FINISHED
+    FINISHED,
+    /** 设备故障，停止，等待手动恢复 */
+    FAULT
 }
 
 /** 命令处理后需要混音线程对输出设备执行的动作 */
@@ -57,8 +60,8 @@ class NbsMixerCore(
     private val onState: (NbsPlaybackState) -> Unit,
     /** 同时发声的音符上限；超限时偷用最接近播完的 voice（截尾音最不易察觉） */
     private val maxVoices: Int = DEFAULT_MAX_VOICES,
-    /** 输出满缓冲稳态深度（帧），>0 时启用墙钟锚定（节拍优先） */
-    private val leadCapacity: Long = 0L,
+    /** 输出满缓冲稳态深度（帧）初值，>0 时启用墙钟锚定（节拍优先） */
+    leadCapacity: Long = 0L,
 ) {
     var timeline: SongTimeline? = null
         private set
@@ -89,6 +92,22 @@ class NbsMixerCore(
      * （见 [NbsPlaybackState.naturalEndSequence]）。
      */
     private var naturalEndSequence = 0L
+
+    /**
+     * 墙钟锚定使用的输出满缓冲稳态深度（帧）。
+     * 延迟创建设备的 sink 会在创建后更新 [NbsAudioSink.capacityFrames]，
+     * 混音线程每块把它回传到这里，锚定按真实容量武装。
+     */
+    internal var leadCapacityFrames = leadCapacity
+
+    /** 设备写入零进展的连续块数；达到 [writeFaultLimit] 进入 [MixState.FAULT]。 */
+    private var zeroProgressBlocks = 0
+
+    /** 故障判定阈值注入点：默认 3 块（150ms @48kHz）。 */
+    internal var writeFaultLimit = WRITE_FAULT_LIMIT
+
+    /** 最近一次设备故障原因；仅在 FAULT 下非空，装载/恢复播放时清除。 */
+    private var errorMessage: String? = null
 
     /** 调度流账本：实际输出与墙钟锚定补偿之和 */
     var writtenFrames = 0L
@@ -183,6 +202,8 @@ class NbsMixerCore(
         // 新谱面按当前设备算力重新探测预算
         voiceBudget = maxVoices
         renderCostEma = 0.0
+        zeroProgressBlocks = 0
+        errorMessage = null
         resetStreamCounters()
         mixState = if (command.autoPlay) MixState.PLAYING else MixState.READY
         emitState()
@@ -204,6 +225,14 @@ class NbsMixerCore(
                 mixState = MixState.PLAYING
                 emitState()
                 SinkOp.NONE // 缓冲保留，线程在下次写后开播
+            }
+            // 故障后手动播放：重试设备，调度从暂停位置继续
+            MixState.FAULT -> {
+                mixState = MixState.PLAYING
+                zeroProgressBlocks = 0
+                errorMessage = null
+                emitState()
+                SinkOp.NONE
             }
             MixState.READY, MixState.FINISHED -> {
                 if (songFrame >= tl.endFrame) {
@@ -253,11 +282,11 @@ class NbsMixerCore(
         // 墙钟锚定（节拍优先）：缓冲深度跌破稳态值超过容忍窗口，说明渲染跟不上实时，
         // 快进调度游标把深度拉回稳态下沿，赤字表现为跳过事件而非整曲拖慢；
         // 流达到过稳态深度后才武装，启动/seek 后的填充期不误跳
-        if (mixState == MixState.PLAYING && leadCapacity > 0) {
+        if (mixState == MixState.PLAYING && leadCapacityFrames > 0) {
             val lead = writtenFrames - consumedFrames
             if (lead > steadyLead) steadyLead = lead
             val anchorFloor = steadyLead - ANCHOR_TOLERANCE_FRAMES
-            if (steadyLead >= leadCapacity - SongTimeline.BLOCK_FRAMES && lead < anchorFloor) {
+            if (steadyLead >= leadCapacityFrames - SongTimeline.BLOCK_FRAMES && lead < anchorFloor) {
                 val jump = anchorFloor - lead
                 val skipped = countEventsBetween(tl, songFrame, songFrame + jump)
                 skippedEvents += skipped
@@ -326,9 +355,29 @@ class NbsMixerCore(
         // 母线效果在限幅量化前对 float 总线原位处理，限幅器继续兜底湿声抬升的能量
         effectChain.process(bufL, bufR, SongTimeline.BLOCK_FRAMES)
         mixToShorts(out)
-        writtenFrames += SongTimeline.BLOCK_FRAMES
-        outputFrames += SongTimeline.BLOCK_FRAMES
         adaptBudget(System.nanoTime() - renderStart)
+    }
+
+    /**
+     * 混音线程在每块阻塞写后回填实际写入帧数
+     *
+     * 连续 [writeFaultLimit] 块零进展判定设备故障，进入 [MixState.FAULT]
+     * （对外 [NbsPlayState.ERROR]）并停止调度
+     */
+    fun onBlockWritten(written: Int) {
+        writtenFrames += written
+        outputFrames += written
+        if (written > 0) {
+            zeroProgressBlocks = 0
+            return
+        }
+        if (!isPlaying) return
+        zeroProgressBlocks++
+        if (zeroProgressBlocks < writeFaultLimit) return
+        zeroProgressBlocks = 0
+        mixState = MixState.FAULT
+        errorMessage = WRITE_FAULT_MESSAGE
+        emitState()
     }
 
     /** 触发时间线 [rangeStart, rangeEnd) 内的全部音符；offsetBase 把谱面帧换算为块内偏移 */
@@ -485,6 +534,7 @@ class NbsMixerCore(
             MixState.IDLE -> NbsPlayState.IDLE
             MixState.PLAYING, MixState.RING_OUT -> NbsPlayState.PLAYING
             MixState.PAUSED -> NbsPlayState.PAUSED
+            MixState.FAULT -> NbsPlayState.ERROR
             else -> NbsPlayState.STOPPED
         }
         val loopRemaining = when {
@@ -503,7 +553,8 @@ class NbsMixerCore(
                 loopEnabled = loopEnabled,
                 loopRemaining = loopRemaining,
                 decodedSamples = decodedSamples,
-                totalSamples = totalSamples
+                totalSamples = totalSamples,
+                error = errorMessage
             )
         )
     }
@@ -529,5 +580,8 @@ class NbsMixerCore(
 
         /** 逐样本限幅的恢复步进（= 每块恢复量 / 块帧数） */
         const val LIMITER_RELEASE_PER_SAMPLE = LIMITER_RELEASE_PER_BLOCK / SongTimeline.BLOCK_FRAMES
+
+        /** 设备写入零进展判定阈值：连续 3 块（150ms）无进展即进入 ERROR */
+        const val WRITE_FAULT_LIMIT = 3
     }
 }

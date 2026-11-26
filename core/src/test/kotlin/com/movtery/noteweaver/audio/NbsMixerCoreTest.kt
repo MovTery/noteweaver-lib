@@ -71,9 +71,17 @@ class NbsMixerCoreTest {
         return core
     }
 
-    private fun renderBlock(core: NbsMixerCore): ShortArray {
+    /** 只渲染不回填写入结果，用于直接控制 [NbsMixerCore.onBlockWritten] 的用例 */
+    private fun renderOnly(core: NbsMixerCore): ShortArray {
         val block = ShortArray(blockFrames * 2)
         core.renderBlock(block)
+        return block
+    }
+
+    /** 渲染并模拟混音线程全额写入 */
+    private fun renderBlock(core: NbsMixerCore): ShortArray {
+        val block = renderOnly(core)
+        core.onBlockWritten(blockFrames)
         return block
     }
 
@@ -645,5 +653,57 @@ class NbsMixerCoreTest {
         renderBlocks(core, sampleRate * 11 / blockFrames + 2)
 
         assertEquals(MixState.RING_OUT, core.mixState)
+    }
+
+    @Test
+    fun `onBlockWritten accounts actual frames and faults after zero-progress limit`() {
+        val states = mutableListOf<NbsPlaybackState>()
+        val core = core(song(tempo = 10f, lengthTicks = 100, layers = denseLayers(1, 0..99)), states = states)
+        val block = renderOnly(core)
+        core.onBlockWritten(1200) // 部分写入：账本只记设备实际接受的数据
+        assertEquals(1200L, core.writtenFrames)
+        assertEquals(1200L, core.outputFrames)
+
+        // 连续零进展达到阈值前保持播放，达到后进入 FAULT
+        repeat(NbsMixerCore.WRITE_FAULT_LIMIT - 1) {
+            core.renderBlock(block)
+            core.onBlockWritten(0)
+        }
+        assertEquals(MixState.PLAYING, core.mixState)
+        core.renderBlock(block)
+        core.onBlockWritten(0)
+        assertEquals(MixState.FAULT, core.mixState)
+        assertEquals(NbsPlayState.ERROR, states.last().playState)
+        assertTrue(states.last().error != null)
+
+        // FAULT 下手动 play 重试设备并恢复播放，故障原因清除
+        assertEquals(SinkOp.NONE, core.handleCommand(PlayCommand))
+        assertEquals(MixState.PLAYING, core.mixState)
+        assertEquals(null, states.last().error)
+    }
+
+    @Test
+    fun `load clears fault state and lead capacity is feedback driven`() {
+        val states = mutableListOf<NbsPlaybackState>()
+        val core = NbsMixerCore({ states += it }, leadCapacity = 19_200L)
+        val song = song(tempo = 10f, lengthTicks = 100, layers = denseLayers(1, 0..99))
+        core.handleCommand(
+            LoadCommand(buildTimeline(song), mapOf(0 to sample()), autoPlay = true)
+        )
+
+        // 延迟创建设备的真实容量由混音线程回传
+        core.leadCapacityFrames = 48_000L
+        val block = renderOnly(core)
+        repeat(NbsMixerCore.WRITE_FAULT_LIMIT) {
+            core.renderBlock(block)
+            core.onBlockWritten(0)
+        }
+        assertEquals(MixState.FAULT, core.mixState)
+        assertTrue(states.last().error != null)
+
+        // 重新装载清除故障与错误信息
+        core.handleCommand(LoadCommand(buildTimeline(song), mapOf(0 to sample()), autoPlay = false))
+        assertEquals(MixState.READY, core.mixState)
+        assertEquals(null, states.last().error)
     }
 }

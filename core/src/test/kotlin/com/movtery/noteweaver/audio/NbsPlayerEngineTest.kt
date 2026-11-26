@@ -26,6 +26,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 
 /** 引擎级集成测试：真实混音线程 + 假 PCM 输出与假解码器，覆盖装载即播到释放的全流程 */
 class NbsPlayerEngineTest {
@@ -40,8 +41,15 @@ class NbsPlayerEngineTest {
         var totalWritten = 0L
             private set
         val flushCount = AtomicInteger(0)
+        var writeCalls = 0
+            private set
+        var failWrites = false
+        var released = false
+            private set
 
         override fun writeBlocking(pcm: ShortArray, frameCount: Int): Int {
+            writeCalls++
+            if (failWrites) return 0
             Thread.sleep(writeDelayMs)
             totalWritten += frameCount
             consumedFrames += frameCount
@@ -63,6 +71,52 @@ class NbsPlayerEngineTest {
         }
 
         override fun release() {
+            started = false
+            released = true
+        }
+    }
+
+    /** 模拟不响应中断、只在 release 后解除的阻塞设备写 */
+    private class BlockingSink : NbsAudioSink {
+        @Volatile
+        var released = false
+            private set
+
+        @Volatile
+        var blockedInWrite = false
+            private set
+
+        override var consumedFrames = 0L
+            private set
+        override val capacityFrames: Long = 19_200L
+        override var started = false
+            private set
+
+        override fun writeBlocking(pcm: ShortArray, frameCount: Int): Int {
+            blockedInWrite = true
+            started = true
+            // parkNanos 会在中断时返回但循环继续，模拟“忽略中断”的死写；只有 release 能解除
+            while (!released) {
+                LockSupport.parkNanos(20_000_000L)
+            }
+            blockedInWrite = false
+            return 0
+        }
+
+        override fun ensureStarted() {
+            started = true
+        }
+
+        override fun pause() {
+            started = false
+        }
+
+        override fun flush() {
+            started = false
+        }
+
+        override fun release() {
+            released = true
             started = false
         }
     }
@@ -232,5 +286,66 @@ class NbsPlayerEngineTest {
             loading.cancelAndJoin()
             engine.release()
         }
+    }
+
+    @Test
+    fun `sustained zero-progress writes enter ERROR and stop scheduling`() = runBlocking {
+        val sink = FakeSink()
+        sink.failWrites = true
+        val engine = engine(sink)
+        val (song, sounds) = song(400)
+
+        val errored = async {
+            withTimeout(10_000) { engine.state.first { it.playState == NbsPlayState.ERROR } }
+        }
+        engine.load(song, sounds, autoPlay = true)
+        val state = errored.await()
+
+        assertTrue("unexpected error: ${state.error}", state.error != null)
+        // 故障后调度停止：写入尝试次数恰为阈值，不再空转
+        assertEquals(NbsMixerCore.WRITE_FAULT_LIMIT.toLong(), sink.writeCalls.toLong())
+        engine.release()
+    }
+
+    @Test
+    fun `manual play after device error retries and plays through`() = runBlocking {
+        val sink = FakeSink(writeDelayMs = 1)
+        sink.failWrites = true
+        val engine = engine(sink)
+        val (song, sounds) = song(8)
+        engine.load(song, sounds, autoPlay = true)
+        withTimeout(10_000) { engine.state.first { it.playState == NbsPlayState.ERROR } }
+
+        // 设备恢复：手动播放重试成功并自然播完
+        sink.failWrites = false
+        val finished = async {
+            withTimeout(10_000) {
+                engine.state.first {
+                    it.playState == NbsPlayState.STOPPED && it.naturalEndSequence == 1L
+                }
+            }
+        }
+        engine.play()
+        finished.await()
+        engine.release()
+    }
+
+    @Test
+    fun `release falls back to sink release when mixer thread is stuck in blocking write`() = runBlocking {
+        val sink = BlockingSink()
+        val engine = NbsPlayerEngine(InstrumentSampleBank(decoder = fakeDecoder), sink)
+        val (song, sounds) = song(400)
+        val loading = launch(Dispatchers.Default) { engine.load(song, sounds, autoPlay = true) }
+        loading.join()
+
+        // 等混音线程卡进阻塞写
+        withTimeout(10_000) { while (!sink.blockedInWrite) delay(10) }
+
+        val start = System.currentTimeMillis()
+        engine.release()
+        val elapsed = System.currentTimeMillis() - start
+
+        assertTrue("sink was not released by fallback", sink.released)
+        assertTrue("release took too long: ${elapsed}ms", elapsed < 6000)
     }
 }
