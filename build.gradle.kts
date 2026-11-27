@@ -5,6 +5,6 @@ plugins {
 }
 
 allprojects {
-    group = "com.movtery.noteweaver"
-    version = "0.1.0-SNAPSHOT"
+    group = "io.github.movtery"
+    version = "1.0.0"
 }

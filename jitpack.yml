@@ -1,0 +1,6 @@
+jdk: 17
+before_install:
+  - yes | sdkmanager --licenses > /dev/null || true
+  - yes | sdkmanager "platforms;android-37" > /dev/null || true
+install:
+  - ./gradlew publishToMavenLocal --no-daemon

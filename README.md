@@ -75,6 +75,27 @@ gradlew.bat :interop-windows:cppSmoke
 
 
 
+## 📥 依赖接入
+
+发布版本以 GitHub tag 为准，JitPack 在首次被解析时在线构建。
+
+```kotlin
+repositories {
+    maven("https://jitpack.io")
+}
+
+dependencies {
+    implementation("io.github.movtery:noteweaver-core:1.0.0")
+    implementation("io.github.movtery:noteweaver-provider-minecraft:1.0.0")
+    implementation("io.github.movtery:noteweaver-android:1.0.0")               // Android
+    implementation("io.github.movtery:noteweaver-platform-windows:1.0.0")      // Windows（JVM / Native 按目标自动解析）
+}
+```
+
+C ABI 的 `noteweaver.dll` 不经 Maven 分发，请从 [Releases](https://github.com/MovTery/noteweaver-lib/releases) 获取。
+
+
+
 ## 🔌 接入要点
 
 * **Android**：组合 `core` + `platform-android` + `provider-minecraft`，由 `AndroidNbsPlayerFactory` 创建 sample bank 与 engine，可选 `ActivityNbsPlayer` 承接生命周期。

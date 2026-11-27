@@ -1,7 +1,9 @@
+import org.gradle.api.publish.maven.MavenPublication
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.library)
+    `maven-publish`
 }
 
 android {
@@ -15,6 +17,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    publishing {
+        singleVariant("release") {
+            withSourcesJar()
+        }
     }
 }
 
@@ -31,4 +39,38 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+}
+
+afterEvaluate {
+    publishing {
+        publications {
+            register<MavenPublication>("release") {
+                from(components["release"])
+                artifactId = "noteweaver-android"
+                pom {
+                    name.set("NoteWeaver Android Platform")
+                    description.set(
+                        "AudioTrack and MediaCodec backends with Activity lifecycle support for NoteWeaver"
+                    )
+                    url.set("https://github.com/MovTery/noteweaver-lib")
+                    licenses {
+                        license {
+                            name.set("GPL-3.0-or-later")
+                            url.set("https://github.com/MovTery/noteweaver-lib/blob/main/LICENSE")
+                        }
+                    }
+                    developers {
+                        developer {
+                            id.set("MovTery")
+                        }
+                    }
+                    scm {
+                        url.set("https://github.com/MovTery/noteweaver-lib")
+                        connection.set("scm:git:git://github.com/MovTery/noteweaver-lib.git")
+                        developerConnection.set("scm:git:ssh://github.com/MovTery/noteweaver-lib.git")
+                    }
+                }
+            }
+        }
+    }
 }

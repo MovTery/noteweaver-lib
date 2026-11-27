@@ -1,8 +1,10 @@
+import org.gradle.api.publish.maven.MavenPublication
 import org.jetbrains.kotlin.gradle.tasks.KotlinNativeCompile
 import org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
+    `maven-publish`
 }
 
 val vendorDir = file("src/nativeVendor")
@@ -103,4 +105,36 @@ val windowsSmoke by tasks.registering(JavaExec::class) {
     group = "verification"
     mainClass.set("com.movtery.noteweaver.platform.windows.WindowsSmokeMainKt")
     classpath = files(jvmMainCompilation.output.allOutputs, jvmMainCompilation.runtimeDependencyFiles!!)
+}
+
+publishing {
+    publications {
+        withType<MavenPublication>().configureEach {
+            artifactId = "noteweaver-$artifactId"
+            pom {
+                name.set("NoteWeaver Windows Platform")
+                description.set(
+                    "Windows audio backends for NoteWeaver: " +
+                        "Java Sound with J-Ogg on JVM, waveOut with stb_vorbis on Kotlin/Native"
+                )
+                url.set("https://github.com/MovTery/noteweaver-lib")
+                licenses {
+                    license {
+                        name.set("GPL-3.0-or-later")
+                        url.set("https://github.com/MovTery/noteweaver-lib/blob/main/LICENSE")
+                    }
+                }
+                developers {
+                    developer {
+                        id.set("MovTery")
+                    }
+                }
+                scm {
+                    url.set("https://github.com/MovTery/noteweaver-lib")
+                    connection.set("scm:git:git://github.com/MovTery/noteweaver-lib.git")
+                    developerConnection.set("scm:git:ssh://github.com/MovTery/noteweaver-lib.git")
+                }
+            }
+        }
+    }
 }

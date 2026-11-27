@@ -1,5 +1,8 @@
+import org.gradle.api.publish.maven.MavenPublication
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
+    `maven-publish`
 }
 
 kotlin {
@@ -32,4 +35,33 @@ kotlin {
 
 tasks.named<Test>("jvmTest") {
     useJUnit()
+}
+
+publishing {
+    publications {
+        withType<MavenPublication>().configureEach {
+            artifactId = "noteweaver-$artifactId"
+            pom {
+                name.set("NoteWeaver Core")
+                description.set("Note Block Studio playback core: parsing, timeline, mixer, effects and controllers")
+                url.set("https://github.com/MovTery/noteweaver-lib")
+                licenses {
+                    license {
+                        name.set("GPL-3.0-or-later")
+                        url.set("https://github.com/MovTery/noteweaver-lib/blob/main/LICENSE")
+                    }
+                }
+                developers {
+                    developer {
+                        id.set("MovTery")
+                    }
+                }
+                scm {
+                    url.set("https://github.com/MovTery/noteweaver-lib")
+                    connection.set("scm:git:git://github.com/MovTery/noteweaver-lib.git")
+                    developerConnection.set("scm:git:ssh://github.com/MovTery/noteweaver-lib.git")
+                }
+            }
+        }
+    }
 }
