@@ -101,14 +101,29 @@ private suspend fun NbsPlayerEngine.runTimedPlayback(playSeconds: Long, maxSecon
         "WindowsNativeSmoke",
         "timed playback started: tick=${started.currentTick}, frames=${started.playedFrames}"
     )
-    delay(playSeconds * 1000)
-    val completed = state.value
-    check(completed.playState == NbsPlayState.PLAYING || completed.naturalEnded) {
-        "timed playback failed: $completed"
+    // 保持完整连续播放窗口：设备故障只记录发生时刻，不中止窗口，便于拔除设备后继续监听其他输出
+    val totalMillis = playSeconds * 1000
+    var elapsedMillis = 0L
+    var errorReported = false
+    while (elapsedMillis < totalMillis) {
+        val stepMillis = minOf(200, totalMillis - elapsedMillis)
+        delay(stepMillis)
+        elapsedMillis += stepMillis
+        val current = state.value
+        if (!errorReported && current.playState == NbsPlayState.ERROR) {
+            errorReported = true
+            ConsoleLogger.info(
+                "WindowsNativeSmoke",
+                "device error at ${elapsedMillis}ms: ${current.error ?: "unknown"}"
+            )
+        }
     }
+    val completed = state.value
     ConsoleLogger.info(
         "WindowsNativeSmoke",
-        "timed playback completed: tick=${completed.currentTick}, frames=${completed.playedFrames}"
+        "timed playback window completed: state=${completed.playState}, " +
+            "tick=${completed.currentTick}, frames=${completed.playedFrames}" +
+            (completed.error?.let { ", error=$it" } ?: "")
     )
 }
 
