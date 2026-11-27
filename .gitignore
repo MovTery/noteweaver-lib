@@ -13,7 +13,5 @@ local.properties
 # JVM 诊断
 *.hprof
 
-# AI 开发上下文（开发期不提交）
+# AI 开发上下文
 docs/
-AGENTS.md
-TASKS.md
