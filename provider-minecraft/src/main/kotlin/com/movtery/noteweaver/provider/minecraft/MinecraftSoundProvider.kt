@@ -24,6 +24,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.Path
+import okio.Path.Companion.toPath
 import java.io.File
 
 private const val TAG = "MinecraftSoundProvider"
@@ -37,9 +40,9 @@ private data class SoundDeclaration(
 /** provider 配置；游戏目录与 assets 布局描述，可随版本切换更新。 */
 data class MinecraftSoundProviderConfig(
     /** 游戏主目录（.minecraft），map_to_resources 布局的 resources 根在其下。 */
-    val gameHome: File,
+    val gameHome: Path,
     /** assets 目录（indexes/ 与 objects/ 的父目录）。 */
-    val assetsDirectory: File = File(gameHome, "assets"),
+    val assetsDirectory: Path = gameHome / "assets",
     /** 指定索引文件名（去 .json）；null 表示按版本自动降级。 */
     val pinnedVersion: String? = null
 )
@@ -103,7 +106,7 @@ class MinecraftSoundProvider(
         withContext(ioDispatcher) {
             val config = _config.value
             val assetsDir = config.assetsDirectory
-            val resourcesDir = File(config.gameHome, "resources")
+            val resourcesDir = config.gameHome / "resources"
             val indexes = readTaggedIndexes(assetsDir).let { all ->
                 config.pinnedVersion?.let { pinned -> all.filter { it.versionId == pinned } } ?: all
             }
@@ -166,14 +169,14 @@ class MinecraftSoundProvider(
         }
 
     /** 解析目录下全部 .json 索引并按版本降序；单个损坏索引只记录并跳过。 */
-    private suspend fun readTaggedIndexes(assetsDir: File): List<TaggedAssetIndex> {
-        val indexesDir = File(assetsDir, "indexes")
-        val files = indexesDir.listFiles { file ->
-            file.isFile && file.name.endsWith(".json", ignoreCase = true)
-        }
-        if (files == null) {
-            logger.warning(TAG, "index dir missing or unreadable: ${indexesDir.absolutePath}")
-            return emptyList()
+    private suspend fun readTaggedIndexes(assetsDir: Path): List<TaggedAssetIndex> {
+        val indexesDir = assetsDir / "indexes"
+        val files = try {
+            FileSystem.SYSTEM.list(indexesDir)
+                .filter { it.name.endsWith(".json", ignoreCase = true) }
+        } catch (_: Exception) {
+            logger.warning(TAG, "index dir missing or unreadable: $indexesDir")
+            emptyList()
         }
         val result = ArrayList<TaggedAssetIndex>(files.size)
         for (file in files) {
@@ -191,10 +194,11 @@ class MinecraftSoundProvider(
     }
 
     /** 解析单个索引 JSON；结构非法或读取失败返回 null。 */
-    private fun parseIndex(file: File): TaggedAssetIndex? = try {
-        val index = gson.fromJson(file.readText(), AssetIndexJson::class.java) ?: return null
+    private fun parseIndex(file: Path): TaggedAssetIndex? = try {
+        val json = FileSystem.SYSTEM.read(file) { readUtf8() }
+        val index = gson.fromJson(json, AssetIndexJson::class.java) ?: return null
         TaggedAssetIndex(
-            versionId = file.nameWithoutExtension,
+            versionId = file.name.removeSuffix(".json"),
             file = file,
             virtual = index.virtual,
             mapToResources = index.mapToResources,
@@ -211,8 +215,8 @@ class MinecraftSoundProvider(
     private fun locateVanillaInIndex(
         instrument: NbsInstrument,
         tagged: TaggedAssetIndex,
-        assetsDir: File,
-        resourcesDir: File
+        assetsDir: Path,
+        resourcesDir: Path
     ): MinecraftInstrumentSound? {
         val keys = VanillaInstrumentAssets.keys(instrument)
         val candidates = if (tagged.usesOriginalPaths()) {
@@ -235,8 +239,8 @@ class MinecraftSoundProvider(
     private fun locateCustomInIndex(
         custom: NbsCustomInstrument,
         tagged: TaggedAssetIndex,
-        assetsDir: File,
-        resourcesDir: File,
+        assetsDir: Path,
+        resourcesDir: Path,
         soundsJson: Map<String, List<SoundDeclaration>>
     ): MinecraftInstrumentSound? {
         val candidates = ArrayList<String>()
@@ -334,8 +338,8 @@ class MinecraftSoundProvider(
      */
     private suspend fun soundsJsonFor(
         tagged: TaggedAssetIndex,
-        assetsDir: File,
-        resourcesDir: File
+        assetsDir: Path,
+        resourcesDir: Path
     ): Map<String, List<SoundDeclaration>> {
         val keys = if (tagged.usesOriginalPaths()) {
             listOf("minecraft/sounds.json", "sounds.json")
@@ -354,7 +358,8 @@ class MinecraftSoundProvider(
             val type = TypeToken.getParameterized(
                 Map::class.java, String::class.java, Any::class.java
             ).type
-            val root: Map<String, Any>? = gson.fromJson(file.readText(), type)
+            val json = FileSystem.SYSTEM.read(file) { readUtf8() }
+            val root: Map<String, Any>? = gson.fromJson(json, type)
             val events = HashMap<String, List<SoundDeclaration>>()
             root?.forEach { (event, definition) ->
                 if (definition !is Map<*, *>) return@forEach
@@ -398,25 +403,25 @@ class MinecraftSoundProvider(
      */
     private fun locateObject(
         tagged: TaggedAssetIndex,
-        assetsDir: File,
-        resourcesDir: File,
+        assetsDir: Path,
+        resourcesDir: Path,
         key: String,
         info: AssetObjectInfo
-    ): File? {
+    ): Path? {
         val (root, files) = when {
             tagged.mapToResources -> {
                 val strippedKey = key.removePrefix("minecraft/")
                 resourcesDir to sequenceOf(
-                    File(resourcesDir, strippedKey),
-                    File(resourcesDir, key)
+                    resourcesDir / strippedKey,
+                    resourcesDir / key
                 )
             }
             tagged.virtual -> {
                 val strippedKey = key.removePrefix("minecraft/")
                 assetsDir to sequenceOf(
-                    File(assetsDir, strippedKey),
-                    File(assetsDir, key),
-                    File(File(assetsDir, "virtual"), "${tagged.versionId}/$strippedKey")
+                    assetsDir / strippedKey,
+                    assetsDir / key,
+                    assetsDir / "virtual" / tagged.versionId / strippedKey
                 )
             }
             else -> {
@@ -424,16 +429,28 @@ class MinecraftSoundProvider(
                     it.length >= 2 && it.all(Char::isLetterOrDigit)
                 } ?: return null
                 assetsDir to sequenceOf(
-                    File(File(assetsDir, "objects"), "${hash.substring(0, 2)}/$hash")
+                    assetsDir / "objects" / hash.substring(0, 2) / hash
                 )
             }
         }
-        val canonicalRoot = root.canonicalFile
-        return files.map(File::getCanonicalFile).firstOrNull { file ->
-            file.isFile && file.toPath().startsWith(canonicalRoot.toPath())
+        val canonicalRoot = root.canonical()
+        return files.map { it.canonical() }.firstOrNull { file ->
+            FileSystem.SYSTEM.metadataOrNull(file)?.isRegularFile == true &&
+                file.isWithin(canonicalRoot)
         }
     }
 
-    /** 文件缓存键：同路径内容更新（mtime/长度变化）后自动失效。 */
-    private fun File.cacheKey(): String = "$absolutePath:${lastModified()}:${length()}"
+    private fun Path.isWithin(root: Path): Boolean {
+        if (this.root != root.root) return false
+        val rootSegments = root.segments
+        if (segments.size < rootSegments.size) return false
+        return segments.subList(0, rootSegments.size) == rootSegments
+    }
+
+    private fun Path.canonical(): Path = File(toString()).canonicalFile.absolutePath.toPath()
+
+    private fun Path.cacheKey(): String {
+        val metadata = FileSystem.SYSTEM.metadataOrNull(this)
+        return "$this:${metadata?.lastModifiedAtMillis}:${metadata?.size}"
+    }
 }

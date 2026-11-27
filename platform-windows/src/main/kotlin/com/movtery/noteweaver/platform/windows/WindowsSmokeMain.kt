@@ -14,11 +14,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
+import okio.FileSystem
+import okio.Path
+import okio.Path.Companion.toPath
 
 private data class SmokeConfig(
-    val song: File,
-    val sounds: Map<Int, File>,
+    val song: Path,
+    val sounds: Map<Int, Path>,
     val maxSeconds: Long
 )
 
@@ -61,15 +63,15 @@ fun main(args: Array<String>) = runBlocking {
 }
 
 private fun parseSmokeConfig(args: Array<String>): SmokeConfig {
-    var song: File? = null
+    var song: Path? = null
     var maxSeconds = 60L
-    val sounds = LinkedHashMap<Int, File>()
+    val sounds = LinkedHashMap<Int, Path>()
     var index = 0
     while (index < args.size) {
         when (val option = args[index]) {
             "--song" -> {
                 require(song == null) { "duplicate --song" }
-                song = File(args.valueAfter(option, index))
+                song = args.valueAfter(option, index).toPath()
                 index += 2
             }
 
@@ -80,8 +82,10 @@ private fun parseSmokeConfig(args: Array<String>): SmokeConfig {
                 require(slot != null && slot >= 0 && path.isNotEmpty()) {
                     "--sound requires <slot>=<file>"
                 }
-                val file = File(path)
-                require(file.isFile) { "sound does not exist: ${file.absolutePath}" }
+                val file = path.toPath()
+                require(FileSystem.SYSTEM.metadataOrNull(file)?.isRegularFile == true) {
+                    "sound does not exist: $file"
+                }
                 require(sounds.put(slot, file) == null) { "duplicate sound slot: $slot" }
                 index += 2
             }

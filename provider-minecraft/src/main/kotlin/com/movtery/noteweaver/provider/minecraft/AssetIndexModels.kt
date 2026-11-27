@@ -4,14 +4,14 @@
 package com.movtery.noteweaver.provider.minecraft
 
 import com.google.gson.annotations.SerializedName
-import java.io.File
+import okio.Path
 
 /** 带版本标记的 Minecraft assets 索引。 */
 data class TaggedAssetIndex(
     /** 索引文件名（去 .json 后缀），如 "17" 或 "1.20"。 */
     val versionId: String,
     /** 索引 JSON 文件。 */
-    val file: File,
+    val file: Path,
     /** pre-1.6 virtual 索引使用原路径而非 objects/hash 布局。 */
     val virtual: Boolean,
     /** 资源 key → 对象信息。 */
@@ -51,7 +51,7 @@ internal data class MinecraftInstrumentSound(
     /** 提供该音源的索引版本标记（去 .json 后缀）。 */
     val versionId: String,
     /** 实际音频文件。 */
-    val file: File
+    val file: Path
 )
 
 internal data class MinecraftSoundResolution(

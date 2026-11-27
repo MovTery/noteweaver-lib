@@ -5,6 +5,7 @@
 
 package com.movtery.noteweaver.provider.minecraft
 
+
 import com.movtery.noteweaver.format.NbsCustomInstrument
 import com.movtery.noteweaver.format.NbsInstrument
 import com.movtery.noteweaver.sound.SoundRequest
@@ -24,6 +25,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okio.Path.Companion.toPath
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -145,7 +147,7 @@ class MinecraftSoundProviderTest {
         val harp = resolution.sounds.single()
         assertEquals("legacy", harp.versionId)
         assertEquals("sounds/note/harp.ogg", harp.assetKey)
-        assertEquals(File(assetsDir, "sounds/note/harp.ogg").canonicalFile, harp.file)
+        assertEquals(File(assetsDir, "sounds/note/harp.ogg").canonicalFile.absolutePath.toPath(), harp.file)
     }
 
     @Test
@@ -291,7 +293,7 @@ class MinecraftSoundProviderTest {
 
         assertTrue(resolution.missing.isEmpty())
         assertEquals(
-            File(assetsDir, "virtual/legacy/sounds/note/harp.ogg").canonicalFile,
+            File(assetsDir, "virtual/legacy/sounds/note/harp.ogg").canonicalFile.absolutePath.toPath(),
             resolution.sounds.single().file
         )
     }
@@ -313,7 +315,7 @@ class MinecraftSoundProviderTest {
         )
 
         assertTrue(resolution.missing.isEmpty())
-        assertEquals(expected.canonicalFile, resolution.sounds.single().file)
+        assertEquals(expected.canonicalFile.absolutePath.toPath(), resolution.sounds.single().file)
     }
 
     @Test
@@ -461,7 +463,7 @@ class MinecraftSoundProviderTest {
     fun `concurrent resolutions share caches safely`() = runTest {
         writeIndex("1.21", mapOf("minecraft/sounds/note/harp.ogg" to "aa11"))
         writeObject("aa11")
-        val provider = MinecraftSoundProvider(MinecraftSoundProviderConfig(gameHome))
+        val provider = MinecraftSoundProvider(MinecraftSoundProviderConfig(gameHome.absolutePath.toPath()))
         val request = SoundRequest(setOf(NbsInstrument.HARP), emptyList())
 
         val results = withContext(Dispatchers.Default.limitedParallelism(1)) {
@@ -480,7 +482,7 @@ class MinecraftSoundProviderTest {
         writeIndex("1.21", mapOf("minecraft/sounds/note/harp.ogg" to "aa11"))
         writeObject("aa11")
         val provider = MinecraftSoundProvider(
-            MinecraftSoundProviderConfig(gameHome),
+            MinecraftSoundProviderConfig(gameHome.absolutePath.toPath()),
             ioDispatcher = StandardTestDispatcher(testScheduler)
         )
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -494,7 +496,7 @@ class MinecraftSoundProviderTest {
     }
 
     private fun TestScope.provider(pinnedVersion: String? = null) = MinecraftSoundProvider(
-        initialConfig = MinecraftSoundProviderConfig(gameHome, pinnedVersion = pinnedVersion),
+        initialConfig = MinecraftSoundProviderConfig(gameHome.absolutePath.toPath(), pinnedVersion = pinnedVersion),
         ioDispatcher = UnconfinedTestDispatcher(testScheduler)
     )
 

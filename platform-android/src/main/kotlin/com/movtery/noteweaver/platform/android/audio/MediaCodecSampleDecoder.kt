@@ -15,8 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okio.Path
 import java.io.ByteArrayOutputStream
-import java.io.File
 
 private const val TAG = "NbsMediaCodecDecoder"
 
@@ -33,12 +33,12 @@ class MediaCodecSampleDecoder(
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsSampleDecoder {
 
-    override suspend fun decode(file: File): DecodedSample? = withContext(ioDispatcher) {
+    override suspend fun decode(file: Path): DecodedSample? = withContext(ioDispatcher) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
             currentCoroutineContext().ensureActive()
-            extractor.setDataSource(file.absolutePath)
+            extractor.setDataSource(file.toString())
             var trackIndex = -1
             var trackFormat: MediaFormat? = null
             for (index in 0 until extractor.trackCount) {

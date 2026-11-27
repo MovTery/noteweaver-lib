@@ -6,6 +6,8 @@ lifecycle = "2.11.0"
 gson = "2.15.0"
 j-ogg-vorbis = "1.0.6"
 junit = "4.13.2"
+okio = "3.9.0"
+kotlinx-serialization = "1.7.3"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -15,7 +17,11 @@ androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtim
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 j-ogg-vorbis = { module = "com.github.stephengold:j-ogg-vorbis", version.ref = "j-ogg-vorbis" }
 junit = { module = "junit:junit", version.ref = "junit" }
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 android-library = { id = "com.android.library", version.ref = "agp" }

@@ -16,8 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okio.Path
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.FileInputStream
 
 /**
@@ -31,10 +31,10 @@ class VorbisSampleDecoder(
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsSampleDecoder {
 
-    override suspend fun decode(file: File): DecodedSample? = withContext(ioDispatcher) {
+    override suspend fun decode(file: Path): DecodedSample? = withContext(ioDispatcher) {
         try {
             currentCoroutineContext().ensureActive()
-            FileInputStream(file).use { input ->
+            FileInputStream(file.toString()).use { input ->
                 val physical = BasicStream(input)
                 var vorbis: VorbisStream? = null
                 try {
@@ -51,7 +51,7 @@ class VorbisSampleDecoder(
                     val bytes = decoder.readPcmCancellable()
                     currentCoroutineContext().ensureActive()
                     if (bytes.isEmpty()) {
-                        logger.warning("NbsVorbisDecoder", "decoded stream is empty: ${file.absolutePath}")
+                        logger.warning("NbsVorbisDecoder", "decoded stream is empty: $file")
                         return@withContext null
                     }
                     DecodedSample(pcm16BigEndianToMonoNormalized(bytes, channels), sampleRate)
@@ -65,7 +65,7 @@ class VorbisSampleDecoder(
         } catch (e: Exception) {
             logger.warning(
                 "NbsVorbisDecoder",
-                "decode failed: ${file.absolutePath}: ${e.javaClass.simpleName}: ${e.message}"
+                "decode failed: $file: ${e.javaClass.simpleName}: ${e.message}"
             )
             null
         }

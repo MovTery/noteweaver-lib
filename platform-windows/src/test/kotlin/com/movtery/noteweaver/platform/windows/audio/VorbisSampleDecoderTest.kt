@@ -5,6 +5,7 @@ package com.movtery.noteweaver.platform.windows.audio
 
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import kotlinx.coroutines.test.runTest
+import okio.Path.Companion.toPath
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,7 +29,7 @@ class VorbisSampleDecoderTest {
                 warnings += message
             }
         }
-        val decoded = VorbisSampleDecoder(logger = logger).decode(copyTestTone())
+        val decoded = VorbisSampleDecoder(logger = logger).decode(copyTestTone().absolutePath.toPath())
 
         assertNotNull(warnings.joinToString(), decoded)
         decoded!!
@@ -40,7 +41,7 @@ class VorbisSampleDecoderTest {
 
     @Test
     fun `decoded tone preserves a continuous waveform`() = runTest {
-        val decoded = VorbisSampleDecoder().decode(copyTestTone())
+        val decoded = VorbisSampleDecoder().decode(copyTestTone().absolutePath.toPath())
 
         assertNotNull(decoded)
         decoded!!
@@ -60,8 +61,8 @@ class VorbisSampleDecoderTest {
             writeBytes(byteArrayOf(1, 2, 3, 4))
         }
 
-        assertNull(decoder.decode(File(temporaryFolder.root, "missing.ogg")))
-        assertNull(decoder.decode(malformed))
+        assertNull(decoder.decode(File(temporaryFolder.root, "missing.ogg").absolutePath.toPath()))
+        assertNull(decoder.decode(malformed.absolutePath.toPath()))
     }
 
     private fun copyTestTone(): File {

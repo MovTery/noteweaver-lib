@@ -12,15 +12,15 @@ import com.movtery.noteweaver.format.NbsNote
 import com.movtery.noteweaver.format.NbsSong
 import com.movtery.noteweaver.sound.InstrumentSound
 import com.movtery.noteweaver.sound.SoundResolution
+import junit.framework.TestCase.assertFalse
+import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import junit.framework.TestCase.assertFalse
-import junit.framework.TestCase.assertTrue
+import okio.Path.Companion.toPath
 import org.junit.Test
-import java.io.File
 import java.util.concurrent.locks.LockSupport
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.Control
@@ -128,7 +128,7 @@ class EngineReleaseFallbackTest {
             ),
             sink = sink
         )
-        val sounds = SoundResolution(listOf(InstrumentSound(0, File("fake"))), emptySet())
+        val sounds = SoundResolution(listOf(InstrumentSound(0, "fake".toPath())), emptySet())
         launch(Dispatchers.Default) { engine.load(song(), sounds, autoPlay = true) }.join()
 
         // 等混音线程卡进阻塞写
