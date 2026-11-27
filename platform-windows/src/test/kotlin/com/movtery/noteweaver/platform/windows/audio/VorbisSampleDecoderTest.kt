@@ -39,6 +39,21 @@ class VorbisSampleDecoderTest {
     }
 
     @Test
+    fun `decoded tone preserves a continuous waveform`() = runTest {
+        val decoded = VorbisSampleDecoder().decode(copyTestTone())
+
+        assertNotNull(decoded)
+        decoded!!
+        val maxDelta = decoded.pcm.asSequence()
+            .zipWithNext()
+            .maxOf { (first, second) -> abs(second - first) }
+        assertTrue(
+            "PCM byte order corrupted the decoded waveform; max delta=$maxDelta",
+            maxDelta < 0.2f
+        )
+    }
+
+    @Test
     fun `missing or malformed audio returns null`() = runTest {
         val decoder = VorbisSampleDecoder()
         val malformed = temporaryFolder.newFile("malformed.ogg").apply {

@@ -23,7 +23,7 @@ import java.io.FileInputStream
 /**
  * 使用 J-Ogg 同步 API 解码 OGG/Vorbis 音源。
  *
- * `readPcm` 输出源采样率的小端 PCM16，随后转换为 core 所需的单声道浮点 PCM。
+ * `readPcm` 输出源采样率的大端 PCM16，随后转换为 core 所需的单声道浮点 PCM。
  * 每次读取前检查协程取消；成功、失败和取消路径都会关闭 logical/physical stream。
  */
 class VorbisSampleDecoder(
@@ -54,7 +54,7 @@ class VorbisSampleDecoder(
                         logger.warning("NbsVorbisDecoder", "decoded stream is empty: ${file.absolutePath}")
                         return@withContext null
                     }
-                    DecodedSample(pcm16ToMonoNormalized(bytes, channels), sampleRate)
+                    DecodedSample(pcm16BigEndianToMonoNormalized(bytes, channels), sampleRate)
                 } finally {
                     runCatching { vorbis?.close() }
                     runCatching { physical.close() }

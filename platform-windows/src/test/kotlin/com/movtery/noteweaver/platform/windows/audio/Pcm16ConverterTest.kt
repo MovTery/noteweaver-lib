@@ -10,12 +10,12 @@ import org.junit.Test
 class Pcm16ConverterTest {
 
     @Test
-    fun `stereo pcm16 is averaged and normalized`() {
-        val pcm = pcm16ToMonoNormalized(
+    fun `stereo big endian pcm16 is averaged and normalized`() {
+        val pcm = pcm16BigEndianToMonoNormalized(
             bytes = byteArrayOf(
-                0xFF.toByte(), 0x7F, 0xFF.toByte(), 0x7F,
-                0x00, 0x80.toByte(), 0x00, 0x00,
-                0x00, 0x40, 0x00, 0xC0.toByte()
+                0x7F, 0xFF.toByte(), 0x7F, 0xFF.toByte(),
+                0x80.toByte(), 0x00, 0x00, 0x00,
+                0x40, 0x00, 0xC0.toByte(), 0x00
             ),
             channels = 2
         )
@@ -29,8 +29,8 @@ class Pcm16ConverterTest {
 
     @Test
     fun `incomplete trailing frame and byte are ignored`() {
-        val pcm = pcm16ToMonoNormalized(
-            bytes = byteArrayOf(0xE8.toByte(), 0x03, 0xB8.toByte(), 0x0B, 1, 2, 3),
+        val pcm = pcm16BigEndianToMonoNormalized(
+            bytes = byteArrayOf(0x03, 0xE8.toByte(), 0x0B, 0xB8.toByte(), 1, 2, 3),
             channels = 2
         )
 
@@ -58,7 +58,7 @@ class Pcm16ConverterTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun `invalid channel count is rejected`() {
-        pcm16ToMonoNormalized(ByteArray(0), channels = 0)
+        pcm16BigEndianToMonoNormalized(ByteArray(0), channels = 0)
     }
 
     @Test(expected = IllegalArgumentException::class)
