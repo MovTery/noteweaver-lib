@@ -1,0 +1,3 @@
+package = com.movtery.noteweaver.platform.windows.stbvorbis
+headers = stb_vorbis.h
+headerFilter = stb_vorbis.h
