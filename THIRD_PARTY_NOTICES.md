@@ -1,5 +1,34 @@
 # Third-Party Notices
 
+This file lists the runtime dependencies of NoteWeaver, matching the "引用开源项目" table in `README.md`.
+
+## kotlinx-coroutines
+
+`core` and downstream modules use coroutines for loading, scanning and playback coordination:
+
+- Maven coordinate: `org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0` (`kotlinx-coroutines-android` in `platform-android`)
+- Copyright © JetBrains s.r.o.
+- License: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+- Upstream project: [Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)
+
+## kotlinx-serialization-json
+
+`provider-minecraft` uses kotlinx.serialization to parse asset index and `sounds.json` data:
+
+- Maven coordinate: `org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3`
+- Copyright © JetBrains s.r.o.
+- License: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+- Upstream project: [Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
+
+## Okio
+
+`core` uses okio `Path`/`FileSystem` as the file layer shared across JVM and Native targets:
+
+- Maven coordinate: `com.squareup.okio:okio:3.9.0`
+- Copyright © Square, Inc.
+- License: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+- Upstream project: [square/okio](https://square.github.io/okio/)
+
 ## J-Ogg / Vorbis
 
 `platform-windows` uses the following runtime dependency to decode OGG/Vorbis instrument samples:
