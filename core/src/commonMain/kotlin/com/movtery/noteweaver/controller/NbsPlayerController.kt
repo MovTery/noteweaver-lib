@@ -189,10 +189,9 @@ class NbsPlayerController(
                         player.load(entry.song, sounds, autoPlay = false)
                     }
                     currentCoroutineContext().ensureActive()
-                    var committed = false
-                    stateMutex.withLock {
+                    val committed = stateMutex.withLock commit@{
                         if (generation != loadGeneration.load() || disposed.load() == 1) {
-                            return@withLock null
+                            return@commit false
                         }
                         player.setLoopEnabled(loopEnabled)
                         _state.value = _state.value.copy(
@@ -202,7 +201,7 @@ class NbsPlayerController(
                             timeline = timeline,
                             error = null
                         )
-                        committed = true
+                        true
                     }
                     committed
                 } catch (e: CancellationException) {
