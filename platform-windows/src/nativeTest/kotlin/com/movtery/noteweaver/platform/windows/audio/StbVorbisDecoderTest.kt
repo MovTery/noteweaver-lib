@@ -4,9 +4,16 @@
 package com.movtery.noteweaver.platform.windows.audio
 
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
+import com.movtery.noteweaver.io.WindowsFileSystem
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.wcstr
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
+import okio.Path
 import okio.Path.Companion.toPath
+import platform.windows.GetFileAttributesW
+import platform.windows.INVALID_FILE_ATTRIBUTES
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -60,12 +67,18 @@ class StbVorbisDecoderTest {
 
     @Test
     fun `non ascii audio path decodes successfully`() = runTest {
-        val fileSystem = FileSystem.SYSTEM
-        val target = "原生音源-路径测试.ogg".toPath()
+        val fileSystem = WindowsFileSystem
+        val target = "原生音源-バケモノ-路径测试.ogg".toPath()
         val bytes = fileSystem.read(toneResource().toPath()) { readByteArray() }
         try {
             fileSystem.write(target) { write(bytes) }
+            assertWin32FileExists(target)
             assertNotNull(StbVorbisDecoder().decode(target))
+            val absoluteTarget = fileSystem.canonicalize(target)
+            assertTrue(absoluteTarget.isAbsolute)
+            assertWin32FileExists(absoluteTarget)
+            assertTrue(fileSystem.exists(absoluteTarget))
+            assertNotNull(StbVorbisDecoder().decode(absoluteTarget))
         } finally {
             fileSystem.delete(target, mustExist = false)
         }
@@ -75,6 +88,15 @@ class StbVorbisDecoderTest {
     fun `missing audio returns null`() = runTest {
         assertNull(StbVorbisDecoder().decode("missing-tone-does-not-exist.ogg".toPath()))
     }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun assertWin32FileExists(path: Path) = memScoped {
+    // 独立走 Win32 宽字符 API，避免同一文件后端写入再读取形成假阳性。
+    assertTrue(
+        GetFileAttributesW(path.toString().wcstr.ptr) != INVALID_FILE_ATTRIBUTES,
+        "real Windows file does not exist: $path"
+    )
 }
 
 private object NoopLogger : NoteWeaverLogger {

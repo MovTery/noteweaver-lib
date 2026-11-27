@@ -11,6 +11,7 @@ import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import com.movtery.noteweaver.format.NbsInstrument
 import com.movtery.noteweaver.format.NbsParser
 import com.movtery.noteweaver.format.NbsSong
+import com.movtery.noteweaver.io.WindowsFileSystem
 import com.movtery.noteweaver.platform.windows.audio.WaveOutAudioSink
 import com.movtery.noteweaver.platform.windows.audio.windowsIODispatcher
 import com.movtery.noteweaver.sound.InstrumentSound
@@ -20,7 +21,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
 import kotlin.time.Duration.Companion.milliseconds
@@ -38,11 +38,12 @@ private data class SmokeConfig(
 )
 
 fun main(args: Array<String>) = runBlocking {
-    if (args.isEmpty() || "--help" in args) {
+    val commandLineArgs = windowsCommandLineArgs(args)
+    if (commandLineArgs.isEmpty() || "--help" in commandLineArgs) {
         printUsage()
         return@runBlocking
     }
-    val config = parseSmokeConfig(args)
+    val config = parseSmokeConfig(commandLineArgs)
     val logger = ConsoleLogger
     val engine = WindowsNbsPlayerFactory.createEngine(
         sampleBank = WindowsNbsPlayerFactory.createSampleBank(logger = logger),
@@ -188,7 +189,7 @@ private fun parseSmokeConfig(args: Array<String>): SmokeConfig {
                     "--sound requires <slot>=<file>"
                 }
                 val file = path.toPath()
-                require(FileSystem.SYSTEM.metadataOrNull(file)?.isRegularFile == true) {
+                require(WindowsFileSystem.metadataOrNull(file)?.isRegularFile == true) {
                     "sound does not exist: $file"
                 }
                 require(sounds.put(slot, file) == null) { "duplicate sound slot: $slot" }

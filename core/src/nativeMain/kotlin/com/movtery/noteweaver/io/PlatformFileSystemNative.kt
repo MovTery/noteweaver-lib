@@ -5,4 +5,4 @@ package com.movtery.noteweaver.io
 
 import okio.FileSystem
 
-internal actual val systemFileSystem: FileSystem = FileSystem.SYSTEM
+internal actual val systemFileSystem: FileSystem = WindowsFileSystem
