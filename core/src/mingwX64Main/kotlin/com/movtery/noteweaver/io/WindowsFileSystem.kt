@@ -153,10 +153,10 @@ object WindowsFileSystem : FileSystem() {
     }
 
     // 当前库不使用随机访问句柄，保留 okio 的默认实现。
-    override fun openReadOnly(file: Path): FileHandle = FileSystem.SYSTEM.openReadOnly(file)
+    override fun openReadOnly(file: Path): FileHandle = SYSTEM.openReadOnly(file)
 
     override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle =
-        FileSystem.SYSTEM.openReadWrite(file, mustCreate, mustExist)
+        SYSTEM.openReadWrite(file, mustCreate, mustExist)
 
     override fun source(file: Path): Source {
         val handle = openFile(file, GENERIC_READ, OPEN_EXISTING.toUInt(), FILE_ATTRIBUTE_NORMAL.toUInt())
@@ -214,7 +214,7 @@ object WindowsFileSystem : FileSystem() {
         }
     }
 
-    override fun createSymlink(source: Path, target: Path) = FileSystem.SYSTEM.createSymlink(source, target)
+    override fun createSymlink(source: Path, target: Path) = SYSTEM.createSymlink(source, target)
 
     private fun openFile(
         path: Path,
