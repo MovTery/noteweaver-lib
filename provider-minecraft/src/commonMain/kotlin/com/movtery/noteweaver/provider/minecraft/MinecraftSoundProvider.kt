@@ -3,8 +3,6 @@
 
 package com.movtery.noteweaver.provider.minecraft
 
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import com.movtery.noteweaver.format.NbsCustomInstrument
 import com.movtery.noteweaver.format.NbsInstrument
@@ -14,7 +12,6 @@ import com.movtery.noteweaver.sound.SoundRequest
 import com.movtery.noteweaver.sound.SoundResolution
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,10 +21,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okio.FileSystem
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import okio.Path
-import okio.Path.Companion.toPath
-import java.io.File
 
 private const val TAG = "MinecraftSoundProvider"
 
@@ -39,9 +38,9 @@ private data class SoundDeclaration(
 
 /** provider 配置；游戏目录与 assets 布局描述，可随版本切换更新。 */
 data class MinecraftSoundProviderConfig(
-    /** 游戏主目录（.minecraft），map_to_resources 布局的 resources 根在其下。 */
+    /** 游戏主目录（.minecraft） */
     val gameHome: Path,
-    /** assets 目录（indexes/ 与 objects/ 的父目录）。 */
+    /** assets 目录 */
     val assetsDirectory: Path = gameHome / "assets",
     /** 指定索引文件名（去 .json）；null 表示按版本自动降级。 */
     val pinnedVersion: String? = null
@@ -54,35 +53,27 @@ data class MinecraftSoundProviderConfig(
  * - 现代 objects/hash（`assets/objects/<hash 前 2 位>/<hash>`）；
  * - pre-1.6 virtual 原路径（展开在 assets/ 下或 `assets/virtual/<版本>/`）；
  * - `map_to_resources` 旧布局（`gameHome/resources/<key>`，对应启动器下载器写入位置）。
- *
- * 自定义乐器解析支持 sounds.json 的事件名（字符串/列表/对象声明、`?` 前缀）、
- * `type:"event"` 递归别名（visited 终止循环）与直接文件路径的多种前缀规范化。
- *
- * 索引与 sounds.json 缓存按「路径 + mtime + 长度」键控；所有阻塞 IO 都在
- * [ioDispatcher] 上执行并响应协程取消；单个损坏索引只记录并跳过。
- * 版本切换只更新 provider 配置；是否重新装载谱面由接入端决定。
  */
 class MinecraftSoundProvider(
     initialConfig: MinecraftSoundProviderConfig,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = providerIODispatcher,
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsSoundProvider {
-    private val gson = Gson()
+    private val indexJson = Json { ignoreUnknownKeys = true }
     private val cacheMutex = Mutex()
     private val indexCache = HashMap<String, TaggedAssetIndex>()
     private val soundsJsonCache = HashMap<String, Map<String, List<SoundDeclaration>>>()
 
     private val _config = MutableStateFlow(initialConfig)
-
-    /** 当前配置；更新后从下一次 resolve 开始生效。 */
+    /** 当前配置 */
     val config: StateFlow<MinecraftSoundProviderConfig> = _config.asStateFlow()
 
-    /** 整体替换配置（如切换游戏目录）。 */
+    /** 整体替换配置 */
     fun updateConfig(config: MinecraftSoundProviderConfig) {
         _config.value = config
     }
 
-    /** 只切换固定索引版本；null 恢复自动降级。接入端需自行重新装载当前谱面。 */
+    /** 只切换固定索引版本；null 恢复自动降级 */
     fun setPinnedVersion(versionId: String?) {
         _config.update { it.copy(pinnedVersion = versionId) }
     }
@@ -92,7 +83,7 @@ class MinecraftSoundProvider(
         readTaggedIndexes(_config.value.assetsDirectory)
     }
 
-    /** 解析请求音源；失败槽位进入 [SoundResolution.missing]，不抛异常（除取消）。 */
+    /** 解析请求音源；失败槽位进入 [SoundResolution.missing] */
     override suspend fun resolve(request: SoundRequest): SoundResolution {
         val detailed = resolveDetailed(request)
         return SoundResolution(
@@ -101,7 +92,6 @@ class MinecraftSoundProvider(
         )
     }
 
-    /** 带索引来源信息的内部解析结果，供 provider 自身诊断与测试使用。 */
     internal suspend fun resolveDetailed(request: SoundRequest): MinecraftSoundResolution =
         withContext(ioDispatcher) {
             val config = _config.value
@@ -168,11 +158,10 @@ class MinecraftSoundProvider(
             MinecraftSoundResolution(sounds, missing)
         }
 
-    /** 解析目录下全部 .json 索引并按版本降序；单个损坏索引只记录并跳过。 */
     private suspend fun readTaggedIndexes(assetsDir: Path): List<TaggedAssetIndex> {
         val indexesDir = assetsDir / "indexes"
         val files = try {
-            FileSystem.SYSTEM.list(indexesDir)
+            providerFileSystem.list(indexesDir)
                 .filter { it.name.endsWith(".json", ignoreCase = true) }
         } catch (_: Exception) {
             logger.warning(TAG, "index dir missing or unreadable: $indexesDir")
@@ -193,10 +182,9 @@ class MinecraftSoundProvider(
         }
     }
 
-    /** 解析单个索引 JSON；结构非法或读取失败返回 null。 */
     private fun parseIndex(file: Path): TaggedAssetIndex? = try {
-        val json = FileSystem.SYSTEM.read(file) { readUtf8() }
-        val index = gson.fromJson(json, AssetIndexJson::class.java) ?: return null
+        val json = providerFileSystem.read(file) { readUtf8() }
+        val index = indexJson.decodeFromString<AssetIndexJson>(json)
         TaggedAssetIndex(
             versionId = file.name.removeSuffix(".json"),
             file = file,
@@ -211,7 +199,6 @@ class MinecraftSoundProvider(
         null
     }
 
-    /** 在单个索引内按候选键查找原版乐器音源；每个槽位取首个命中且文件真实存在的键。 */
     private fun locateVanillaInIndex(
         instrument: NbsInstrument,
         tagged: TaggedAssetIndex,
@@ -355,28 +342,32 @@ class MinecraftSoundProvider(
         cacheMutex.withLock { soundsJsonCache[cacheKey] }?.let { return it }
         currentCoroutineContext().ensureActive()
         val result = try {
-            val type = TypeToken.getParameterized(
-                Map::class.java, String::class.java, Any::class.java
-            ).type
-            val json = FileSystem.SYSTEM.read(file) { readUtf8() }
-            val root: Map<String, Any>? = gson.fromJson(json, type)
+            val json = providerFileSystem.read(file) { readUtf8() }
+            val root = Json.parseToJsonElement(json).jsonObject
             val events = HashMap<String, List<SoundDeclaration>>()
-            root?.forEach { (event, definition) ->
-                if (definition !is Map<*, *>) return@forEach
+            root.forEach { (event, definition) ->
+                if (definition !is JsonObject) return@forEach
                 val soundEntries = when (val entries = definition["sounds"]) {
-                    is List<*> -> entries
-                    is String -> listOf(entries)
-                    else -> return@forEach
-                }
+                    is JsonArray -> entries
+                    // 单字符串声明等价于只含一条的数组
+                    is JsonPrimitive -> if (entries.isString) listOf(entries) else null
+                    else -> null
+                } ?: return@forEach
                 val declarations = soundEntries.mapNotNull { entry ->
                     when (entry) {
-                        is String -> SoundDeclaration(entry.removePrefix("?"), isEvent = false)
-                        is Map<*, *> -> (entry["name"] as? String)?.let { name ->
-                            SoundDeclaration(
-                                name = name.removePrefix("?"),
-                                isEvent = entry["type"] == "event"
-                            )
-                        }
+                        is JsonPrimitive ->
+                            if (entry.isString) {
+                                SoundDeclaration(entry.content.removePrefix("?"), isEvent = false)
+                            } else {
+                                null
+                            }
+                        is JsonObject -> (entry["name"] as? JsonPrimitive)?.takeIf { it.isString }
+                            ?.content?.let { name ->
+                                SoundDeclaration(
+                                    name = name.removePrefix("?"),
+                                    isEvent = (entry["type"] as? JsonPrimitive)?.content == "event"
+                                )
+                            }
                         else -> null
                     }
                 }
@@ -433,9 +424,9 @@ class MinecraftSoundProvider(
                 )
             }
         }
-        val canonicalRoot = root.canonical()
-        return files.map { it.canonical() }.firstOrNull { file ->
-            FileSystem.SYSTEM.metadataOrNull(file)?.isRegularFile == true &&
+        val canonicalRoot = root.canonicalPath()
+        return files.map { it.canonicalPath() }.firstOrNull { file ->
+            providerFileSystem.metadataOrNull(file)?.isRegularFile == true &&
                 file.isWithin(canonicalRoot)
         }
     }
@@ -447,10 +438,8 @@ class MinecraftSoundProvider(
         return segments.subList(0, rootSegments.size) == rootSegments
     }
 
-    private fun Path.canonical(): Path = File(toString()).canonicalFile.absolutePath.toPath()
-
     private fun Path.cacheKey(): String {
-        val metadata = FileSystem.SYSTEM.metadataOrNull(this)
+        val metadata = providerFileSystem.metadataOrNull(this)
         return "$this:${metadata?.lastModifiedAtMillis}:${metadata?.size}"
     }
 }

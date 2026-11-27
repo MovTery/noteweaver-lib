@@ -3,7 +3,8 @@
 
 package com.movtery.noteweaver.provider.minecraft
 
-import com.google.gson.annotations.SerializedName
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import okio.Path
 
 /** 带版本标记的 Minecraft assets 索引。 */
@@ -31,15 +32,17 @@ data class AssetObjectInfo(
     val size: Long
 )
 
+@Serializable
 internal data class AssetIndexJson(
-    @SerializedName("virtual") val virtual: Boolean = false,
-    @SerializedName("map_to_resources") val mapToResources: Boolean = false,
-    @SerializedName("objects") val objects: Map<String, AssetObjectInfoJson>? = null
+    @SerialName("virtual") val virtual: Boolean = false,
+    @SerialName("map_to_resources") val mapToResources: Boolean = false,
+    @SerialName("objects") val objects: Map<String, AssetObjectInfoJson>? = null
 )
 
+@Serializable
 internal data class AssetObjectInfoJson(
-    @SerializedName("hash") val hash: String? = null,
-    @SerializedName("size") val size: Long = 0L
+    @SerialName("hash") val hash: String? = null,
+    @SerialName("size") val size: Long = 0L
 )
 
 /** 带索引来源信息的乐器音源定位结果，供 provider 诊断与测试使用。 */

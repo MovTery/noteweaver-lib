@@ -4,12 +4,10 @@
 package com.movtery.noteweaver.provider.minecraft
 
 /**
- * 原版 NBS 乐器在 Minecraft assets 索引中的候选资源键；资源键不能进入 core 模型。
+ * 原版 NBS 乐器在 Minecraft assets 索引中的候选资源键
  *
  * 主键位 `minecraft/sounds/note/<名>.ogg` 自 1.8.9 起沿用至今；
  * `block/note_block/` 键位是游戏 jar 内路径，仅作布局差异时的兜底候选。
- * 个别音色文件名与索引名不同（如 icechime/chime、xylobone/xylophone），
- * 已在对应分支按优先级排列。
  */
 internal object VanillaInstrumentAssets {
     /** 返回该乐器按优先级排列的候选键。 */
