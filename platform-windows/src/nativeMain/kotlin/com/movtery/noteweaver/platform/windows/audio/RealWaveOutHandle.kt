@@ -19,7 +19,6 @@ import kotlinx.cinterop.value
 import platform.windows.HWAVEOUTVar
 import platform.windows.WAVEFORMATEX
 import platform.windows.WAVEHDR
-import platform.windows.WAVE_MAPPER
 import platform.windows.WHDR_DONE
 import platform.windows.waveOutClose
 import platform.windows.waveOutOpen
@@ -58,6 +57,7 @@ internal class RealWaveOutHandle(
     private val format: WaveOutFormat,
     private val slotCount: Int,
     private val maxFramesPerSlot: Int,
+    private val deviceId: UInt,
     private val logger: NoteWeaverLogger
 ) : WaveOutHandle {
     private class Slot(val header: WAVEHDR, val data: CPointer<ByteVar>) {
@@ -92,7 +92,7 @@ internal class RealWaveOutHandle(
             // CALLBACK_NULL：无回调，依赖调用方轮询 WHDR_DONE
             waveOutOpen(
                 waveOutRef.ptr,
-                WAVE_MAPPER,
+                deviceId,
                 waveFormat.ptr,
                 0uL,
                 0uL,

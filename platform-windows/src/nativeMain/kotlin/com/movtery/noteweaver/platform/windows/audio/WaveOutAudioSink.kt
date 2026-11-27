@@ -6,6 +6,7 @@ package com.movtery.noteweaver.platform.windows.audio
 import com.movtery.noteweaver.audio.NbsAudioSink
 import com.movtery.noteweaver.audio.SongTimeline
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
+import platform.windows.WAVE_MAPPER
 import kotlin.concurrent.Volatile
 
 private const val TAG = "NbsWaveOutSink"
@@ -28,6 +29,7 @@ internal class WaveOutAudioSink internal constructor(
     constructor(
         slotCount: Int = 8,
         maxFramesPerSlot: Int = SongTimeline.BLOCK_FRAMES,
+        deviceId: UInt = WAVE_MAPPER,
         logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
     ) : this(
         handle = RealWaveOutHandle(
@@ -37,6 +39,7 @@ internal class WaveOutAudioSink internal constructor(
             ),
             slotCount = slotCount,
             maxFramesPerSlot = maxFramesPerSlot,
+            deviceId = deviceId,
             logger = logger
         ),
         logger = logger
