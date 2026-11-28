@@ -85,7 +85,7 @@ class NbsPlayerController(
     private val soundProvider: NbsSoundProvider,
     val libraryDirectory: Path,
     parentScope: CoroutineScope,
-    private val libraryScanner: NbsLibraryScanner = NbsDirectoryLibraryScanner(),
+    libraryScanner: NbsLibraryScanner = NbsDirectoryLibraryScanner(libraryDirectory),
     private val ioDispatcher: CoroutineDispatcher = platformIODispatcher,
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) {
@@ -113,6 +113,9 @@ class NbsPlayerController(
     @Volatile
     private var activeRefresh: Job? = null
 
+    @Volatile
+    private var libraryScanner0: NbsLibraryScanner = libraryScanner
+
     /**
      * 启动一次曲库刷新；新刷新会取消尚未完成的旧刷新。
      * 失败时设置 [NbsPlayerError.RefreshFailed]，曲库保持上次结果。
@@ -125,7 +128,7 @@ class NbsPlayerController(
         val refresh = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val entries = withContext(ioDispatcher) {
-                    libraryScanner.scan(libraryDirectory)
+                    libraryScanner0.scan()
                 }
                 stateMutex.withLock {
                     if (generation == refreshGeneration.load() && disposed.load() == 0) {
@@ -153,6 +156,15 @@ class NbsPlayerController(
         }
         activeRefresh = refresh
         refresh.start()
+    }
+
+    /**
+     * 以宿主给定的文件路径列表替换曲库来源并启动刷新。
+     */
+    fun refreshLibraryWith(paths: List<Path>) {
+        if (disposed.load() == 1) return
+        libraryScanner0 = NbsPathListLibraryScanner(paths, logger)
+        refreshLibrary()
     }
 
     /**

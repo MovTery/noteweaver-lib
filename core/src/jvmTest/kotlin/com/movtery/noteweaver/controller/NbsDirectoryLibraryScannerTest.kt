@@ -25,7 +25,7 @@ class NbsDirectoryLibraryScannerTest {
             File(directory, "broken.nbs").writeBytes(byteArrayOf(0, 1, 2))
             File(directory, "notes.txt").writeText("not an NBS file")
 
-            val entries = NbsDirectoryLibraryScanner().scan(directory.absolutePath.toPath())
+            val entries = NbsDirectoryLibraryScanner(directory.absolutePath.toPath()).scan()
 
             assertEquals(listOf("A", "B", "C"), entries.map { it.song.title })
             // Path 与 File 都由临时目录字符串构造，父目录断言按路径文本比较

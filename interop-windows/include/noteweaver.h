@@ -94,6 +94,13 @@ NW_API NwSession* nw_session_create(
 NW_API void nw_session_destroy(NwSession* session);
 NW_API int32_t nw_set_game_home(NwSession* session, const char* game_home);
 NW_API int32_t nw_refresh_library(NwSession* session);
+/*
+ * Replace the library with the given .nbs file paths (UTF-8 JSON string array,
+ * order preserved). An empty array clears the library. Invalid entries are
+ * skipped. Asynchronous; poll NwSnapshot.is_refreshing.
+ */
+NW_API int32_t nw_load_library_paths(NwSession* session, const char* paths_json,
+                                     char* error_buffer, int32_t error_capacity);
 NW_API int32_t nw_select_song(NwSession* session, int32_t index);
 NW_API int32_t nw_play_pause(NwSession* session);
 NW_API int32_t nw_play(NwSession* session);

@@ -189,6 +189,82 @@ class NwAbiTest {
         }
     }
 
+    @Test
+    fun `c abi loads library from host path list`() {
+        val root = "noteweaver-interop-paths-${GetCurrentProcessId()}".toPath()
+        val outside = root / "音乐"
+        val gameHome = root / "游戏目录"
+        val emptyLibrary = root / "empty"
+        val first = outside / "first.nbs"
+        val second = outside / "nested" / "second.nbs"
+        val broken = outside / "broken.nbs"
+        WindowsFileSystem.deleteRecursively(root, mustExist = false)
+        WindowsFileSystem.createDirectories(emptyLibrary)
+        WindowsFileSystem.createDirectories(second.parent!!)
+        WindowsFileSystem.write(first) { write(nbsBytes("First", "Author A")) }
+        WindowsFileSystem.write(second) { write(nbsBytes("Second", "Author B")) }
+        WindowsFileSystem.write(broken) { write(byteArrayOf(1, 2, 3)) }
+        audioSinkFactoryForTest = ::ImmediateAudioSink
+        try {
+            memScoped {
+                val createError = allocArray<ByteVar>(256)
+                val session = assertNotNull(
+                    nwSessionCreate(
+                        gameHome.toString().cstr.ptr,
+                        emptyLibrary.toString().cstr.ptr,
+                        createError,
+                        256
+                    ),
+                    createError.toKStringFromUtf8()
+                )
+                try {
+                    // 路径在 library 根之外：列表直接生效且顺序与宿主给定一致
+                    val pathsJson = listOf(first, second, broken)
+                        .joinToString(prefix = "[", postfix = "]") {
+                            "\"${it.toString().replace("\\", "\\\\")}\""
+                        }
+                    assertEquals(NW_OK, nwLoadLibraryPaths(session, pathsJson.cstr.ptr, createError, 256))
+                    await {
+                        val snapshot = readSnapshot(session)
+                        !snapshot.isRefreshing && snapshot.libraryCount == 2
+                    }
+                    assertEquals("First", copyString { output, capacity ->
+                        nwCopyLibraryTitle(session, 0, output, capacity)
+                    })
+                    assertEquals("Author B", copyString { output, capacity ->
+                        nwCopyLibraryAuthor(session, 1, output, capacity)
+                    })
+
+                    assertEquals(NW_OK, nwSelectSong(session, 1))
+                    await {
+                        val snapshot = readSnapshot(session)
+                        snapshot.selectedIndex == 1 && !snapshot.isLoading && snapshot.totalTicks == 1
+                    }
+                    assertEquals("Second", copyString { output, capacity ->
+                        nwCopySelectedTitle(session, output, capacity)
+                    })
+
+                    // 空数组清空曲库
+                    assertEquals(NW_OK, nwLoadLibraryPaths(session, "[]".cstr.ptr, createError, 256))
+                    await {
+                        val snapshot = readSnapshot(session)
+                        !snapshot.isRefreshing && snapshot.libraryCount == 0
+                    }
+
+                    // 非法 JSON 与非法路径报错且可读
+                    assertEquals(NW_ERROR, nwLoadLibraryPaths(session, "not json".cstr.ptr, createError, 256))
+                    assertTrue(copyString { output, capacity -> nwCopyError(session, output, capacity) }.isNotEmpty())
+                    assertEquals(NW_ERROR, nwLoadLibraryPaths(session, "[\"\"]".cstr.ptr, createError, 256))
+                } finally {
+                    nwSessionDestroy(session)
+                }
+            }
+        } finally {
+            audioSinkFactoryForTest = null
+            WindowsFileSystem.deleteRecursively(root, mustExist = false)
+        }
+    }
+
     private fun readSnapshot(session: COpaquePointer): SnapshotView = memScoped {
         val snapshot = alloc<NwSnapshot>()
         snapshot.struct_size = sizeOf<NwSnapshot>().toUInt()

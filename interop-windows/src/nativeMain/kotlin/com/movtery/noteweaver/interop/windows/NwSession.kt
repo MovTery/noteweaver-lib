@@ -55,6 +55,11 @@ internal class NwSession(
         soundProvider.updateConfig(MinecraftSoundProviderConfig(gameHome = gameHome))
     }
 
+    /** @see NbsPlayerController.refreshLibraryWith */
+    fun loadLibraryPaths(paths: List<Path>) {
+        controller.refreshLibraryWith(paths)
+    }
+
     fun errorMessage(): String {
         if (lastError.isNotEmpty()) return lastError
         controller.state.value.error?.let { error ->

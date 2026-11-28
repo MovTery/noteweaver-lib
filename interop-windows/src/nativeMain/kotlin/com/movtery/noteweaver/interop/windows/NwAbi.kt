@@ -28,6 +28,10 @@ import kotlinx.cinterop.set
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKStringFromUtf8
 import kotlinx.cinterop.value
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import okio.Path
 import kotlin.experimental.ExperimentalNativeApi
 
 @CName("nw_abi_version")
@@ -70,6 +74,23 @@ fun nwSetGameHome(session: COpaquePointer?, gameHome: CPointer<ByteVar>?): Int =
 
 @CName("nw_refresh_library")
 fun nwRefreshLibrary(session: COpaquePointer?): Int = command(session) { it.coordinator.refreshLibrary() }
+
+@CName("nw_load_library_paths")
+fun nwLoadLibraryPaths(
+    session: COpaquePointer?,
+    pathsJson: CPointer<ByteVar>?,
+    errorBuffer: CPointer<ByteVar>?,
+    errorCapacity: Int
+): Int = try {
+    val json = requireNotNull(pathsJson) { "paths_json is required" }.toKStringFromUtf8()
+    val paths = parsePathsJson(json)
+    command(session) { it.loadLibraryPaths(paths) }
+} catch (e: Exception) {
+    val message = e.message ?: e::class.simpleName.orEmpty()
+    session?.asStableRef<NwSession>()?.get()?.let { it.lastError = message }
+    copyUtf8(message, errorBuffer, errorCapacity)
+    NW_ERROR
+}
 
 @CName("nw_select_song")
 fun nwSelectSong(session: COpaquePointer?, index: Int): Int = command(session) {
@@ -309,3 +330,8 @@ private fun copyUtf8(value: String, output: CPointer<ByteVar>?, capacity: Int): 
 private fun Boolean.asCBoolean(): Int = if (this) 1 else 0
 private fun Float.isPositiveFinite(): Boolean = isFinite() && this > 0f
 private fun Float.isUnitInterval(): Boolean = isFinite() && this in 0f..1f
+
+/** 解析 UTF-8 JSON 字符串数组为路径列表;空数组合法（清空曲库），空字符串路径报错。 */
+private fun parsePathsJson(json: String): List<Path> =
+    Json.parseToJsonElement(json).jsonArray
+        .map { element -> element.jsonPrimitive.content.asValidPath() }

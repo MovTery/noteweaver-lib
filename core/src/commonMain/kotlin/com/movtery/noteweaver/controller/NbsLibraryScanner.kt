@@ -27,13 +27,13 @@ data class NbsLibraryEntry(
 )
 
 /**
- * 曲库扫描 SPI；默认实现读取目录，测试和其他接入方可替换来源。
+ * 曲库来源 SPI；实现决定曲库内容与顺序。
  * 返回列表的顺序即控制器状态中的曲库顺序（默认顺序播放顺序）；
  * 实现应响应协程取消。
  */
 fun interface NbsLibraryScanner {
-    /** 扫描全部有效条目；挂起到完成或取消。 */
-    suspend fun scan(directory: Path): List<NbsLibraryEntry>
+    /** 返回全部有效条目；挂起到完成或取消。 */
+    suspend fun scan(): List<NbsLibraryEntry>
 }
 
 /**
@@ -41,9 +41,10 @@ fun interface NbsLibraryScanner {
  * 目录不存在时会先创建；结果按文件名（忽略大小写）排序。
  */
 class NbsDirectoryLibraryScanner(
+    private val directory: Path,
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsLibraryScanner {
-    override suspend fun scan(directory: Path): List<NbsLibraryEntry> {
+    override suspend fun scan(): List<NbsLibraryEntry> {
         systemFileSystem.createDirectories(directory)
         val files = systemFileSystem.listRecursively(directory)
             .filter { it.name.endsWith(NBS_SUFFIX, ignoreCase = true) }
@@ -58,6 +59,30 @@ class NbsDirectoryLibraryScanner(
                 throw e
             } catch (e: Exception) {
                 logger.warning(TAG, "parse failed: ${file.name} (${e.message})")
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        return entries
+    }
+}
+
+/**
+ * 按宿主给定的文件路径列表构建曲库，保持给定顺序。
+ */
+class NbsPathListLibraryScanner(
+    private val paths: List<Path>,
+    private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
+) : NbsLibraryScanner {
+    override suspend fun scan(): List<NbsLibraryEntry> {
+        val entries = ArrayList<NbsLibraryEntry>(paths.size)
+        for (path in paths) {
+            currentCoroutineContext().ensureActive()
+            try {
+                entries += NbsLibraryEntry(path, NbsParser.parse(path))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warning(TAG, "parse failed: ${path.name} (${e.message})")
             }
         }
         currentCoroutineContext().ensureActive()
