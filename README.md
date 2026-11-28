@@ -85,10 +85,10 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.MovTery.noteweaver-lib:noteweaver-core:1.0.0")
-    implementation("com.github.MovTery.noteweaver-lib:noteweaver-provider-minecraft:1.0.0")
-    implementation("com.github.MovTery.noteweaver-lib:noteweaver-android:1.0.0")               // Android
-    implementation("com.github.MovTery.noteweaver-lib:noteweaver-platform-windows:1.0.0")      // Windows（JVM / Native 按目标自动解析）
+    implementation("com.github.MovTery.noteweaver-lib:noteweaver-core:${version}")
+    implementation("com.github.MovTery.noteweaver-lib:noteweaver-provider-minecraft:${version}")
+    implementation("com.github.MovTery.noteweaver-lib:noteweaver-android:${version}")               // Android
+    implementation("com.github.MovTery.noteweaver-lib:noteweaver-platform-windows:${version}")      // Windows（JVM / Native 按目标自动解析）
 }
 ```
 
