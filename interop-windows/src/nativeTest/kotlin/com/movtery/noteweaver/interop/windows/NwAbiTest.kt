@@ -15,6 +15,8 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.FloatVar
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
@@ -23,9 +25,16 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKStringFromUtf8
+import kotlinx.cinterop.value
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okio.Buffer
 import okio.Path.Companion.toPath
 import platform.windows.GetCurrentProcessId
@@ -89,6 +98,34 @@ class NwAbiTest {
                         nwCopySelectedAuthor(session, output, capacity)
                     })
 
+                    // 曲库条目规格：tempo 100 → 1.0 tps，有效 tick 数 1
+                    memScoped {
+                        val lengthTicks = alloc<IntVar>()
+                        val tempo = alloc<FloatVar>()
+                        assertEquals(NW_OK, nwLibraryEntrySpecs(session, 0, lengthTicks.ptr, tempo.ptr))
+                        assertEquals(1, lengthTicks.value)
+                        assertEquals(1.0f, tempo.value)
+                        assertEquals(NW_OK, nwLibraryEntrySpecs(session, 0, null, null))
+                    }
+                    assertEquals(NW_ERROR, nwLibraryEntrySpecs(session, 99, null, null))
+
+                    // 选中谱面的结构 dump：字段与事件与 fixture 一致
+                    val songJson = copyString { output, capacity ->
+                        nwCopySongJson(session, output, capacity)
+                    }
+                    assertTrue(songJson.contains("\"title\":\"Café\""))
+                    val songDump = Json.parseToJsonElement(songJson).jsonObject
+                    assertEquals(1, songDump["lengthTicks"]?.jsonPrimitive?.int)
+                    assertEquals(1.0f, songDump["tempo"]?.jsonPrimitive?.float)
+                    assertEquals(2, songDump["tickFrames"]?.jsonArray?.size)
+                    val events = songDump["events"]?.jsonArray
+                    assertNotNull(events)
+                    assertEquals(1, events.size)
+                    assertEquals(45, events[0].jsonObject["k"]?.jsonPrimitive?.int)
+                    assertCopyDoesNotTruncate { output, capacity ->
+                        nwCopySongJson(session, output, capacity)
+                    }
+
                     assertEquals(NW_OK, nwSetVolume(session, 0.25f))
                     assertEquals(NW_OK, nwSetPlaybackMode(session, NW_MODE_REPEAT_ONE.toInt()))
                     await {
@@ -106,6 +143,42 @@ class NwAbiTest {
                     assertEquals("", copyString { output, capacity -> nwCopyError(session, output, capacity) })
                     assertEquals(NW_OK, nwSeekTick(session, 0))
                     assertEquals(NW_OK, nwPause(session))
+                } finally {
+                    nwSessionDestroy(session)
+                }
+            }
+        } finally {
+            audioSinkFactoryForTest = null
+            WindowsFileSystem.deleteRecursively(root, mustExist = false)
+        }
+    }
+
+    @Test
+    fun `c abi song dump is empty before selection`() {
+        val root = "noteweaver-interop-test-empty-${GetCurrentProcessId()}".toPath()
+        val library = root / "library"
+        val gameHome = root / "game"
+        WindowsFileSystem.deleteRecursively(root, mustExist = false)
+        WindowsFileSystem.createDirectories(library)
+        audioSinkFactoryForTest = ::ImmediateAudioSink
+        try {
+            memScoped {
+                val createError = allocArray<ByteVar>(256)
+                val session = assertNotNull(
+                    nwSessionCreate(
+                        gameHome.toString().cstr.ptr,
+                        library.toString().cstr.ptr,
+                        createError,
+                        256
+                    ),
+                    createError.toKStringFromUtf8()
+                )
+                try {
+                    assertEquals(NW_OK, nwRefreshLibrary(session))
+                    await { val snapshot = readSnapshot(session); !snapshot.isRefreshing }
+                    assertEquals("", copyString { output, capacity ->
+                        nwCopySongJson(session, output, capacity)
+                    })
                 } finally {
                     nwSessionDestroy(session)
                 }

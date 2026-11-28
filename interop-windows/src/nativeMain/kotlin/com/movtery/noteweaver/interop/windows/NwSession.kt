@@ -79,3 +79,5 @@ internal fun String.asValidPath(): Path {
     require(isNotEmpty()) { "path must not be empty" }
     return toPath()
 }
+
+internal fun String.asOptionalPath(): Path = toPath()

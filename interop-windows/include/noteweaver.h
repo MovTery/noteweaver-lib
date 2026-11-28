@@ -118,8 +118,23 @@ NW_API int32_t nw_set_effects(NwSession* session, const NwEffects* effects);
 NW_API int32_t nw_copy_library_title(NwSession* session, int32_t index, char* output, int32_t capacity);
 NW_API int32_t nw_copy_library_author(NwSession* session, int32_t index, char* output, int32_t capacity);
 NW_API int32_t nw_copy_library_path(NwSession* session, int32_t index, char* output, int32_t capacity);
+/* Library entry chart specs; either output pointer may be NULL to skip. */
+NW_API int32_t nw_library_entry_specs(
+    NwSession* session,
+    int32_t index,
+    int32_t* length_ticks,
+    float* tempo
+);
 NW_API int32_t nw_copy_selected_title(NwSession* session, char* output, int32_t capacity);
 NW_API int32_t nw_copy_selected_author(NwSession* session, char* output, int32_t capacity);
+/*
+ * Copy the selected song's structure dump as UTF-8 JSON. Top-level keys:
+ * title, author, originalAuthor, description, importedFrom, version,
+ * lengthTicks, tempo, layerCount, tickFrames (integer array), events
+ * (objects with f = frame, k = key, s = semitone offset, i = instrument).
+ * Empty string when no song is selected. Size-query semantics as text functions.
+ */
+NW_API int32_t nw_copy_song_json(NwSession* session, char* output, int32_t capacity);
 NW_API int32_t nw_copy_error(NwSession* session, char* output, int32_t capacity);
 
 #ifdef __cplusplus

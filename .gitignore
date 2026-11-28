@@ -15,3 +15,6 @@ local.properties
 
 # AI 开发上下文
 docs/
+
+# Kotlin 构建会话
+.kotlin/

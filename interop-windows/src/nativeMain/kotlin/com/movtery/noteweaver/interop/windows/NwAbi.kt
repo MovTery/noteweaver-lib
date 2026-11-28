@@ -19,12 +19,15 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.FloatVar
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.set
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.toKStringFromUtf8
+import kotlinx.cinterop.value
 import kotlin.experimental.ExperimentalNativeApi
 
 @CName("nw_abi_version")
@@ -37,7 +40,8 @@ fun nwSessionCreate(
     errorBuffer: CPointer<ByteVar>?,
     errorCapacity: Int
 ): COpaquePointer? = try {
-    val gameHomePath = requireNotNull(gameHome) { "game_home is required" }.toKStringFromUtf8().asValidPath()
+    val gameHomePath = requireNotNull(gameHome) { "game_home is required" }
+        .toKStringFromUtf8().asOptionalPath()
     val libraryPath = requireNotNull(libraryDirectory) { "library_directory is required" }
         .toKStringFromUtf8().asValidPath()
     StableRef.create(NwSession(gameHomePath, libraryPath)).asCPointer()
@@ -59,7 +63,8 @@ fun nwSessionDestroy(session: COpaquePointer?) {
 
 @CName("nw_set_game_home")
 fun nwSetGameHome(session: COpaquePointer?, gameHome: CPointer<ByteVar>?): Int = command(session) {
-    val path = requireNotNull(gameHome) { "game_home is required" }.toKStringFromUtf8().asValidPath()
+    val path = requireNotNull(gameHome) { "game_home is required" }
+        .toKStringFromUtf8().asOptionalPath()
     it.setGameHome(path)
 }
 
@@ -224,6 +229,19 @@ fun nwCopyLibraryPath(session: COpaquePointer?, index: Int, output: CPointer<Byt
             ?: throw IllegalArgumentException("song index out of range: $index")
     }
 
+@CName("nw_library_entry_specs")
+fun nwLibraryEntrySpecs(
+    session: COpaquePointer?,
+    index: Int,
+    lengthTicks: CPointer<IntVar>?,
+    tempo: CPointer<FloatVar>?
+): Int = command(session) {
+    val song = it.controller.state.value.library.getOrNull(index)?.song
+        ?: throw IllegalArgumentException("song index out of range: $index")
+    if (lengthTicks != null) lengthTicks.pointed.value = song.lengthTicks
+    if (tempo != null) tempo.pointed.value = song.tempo
+}
+
 @CName("nw_copy_selected_title")
 fun nwCopySelectedTitle(session: COpaquePointer?, output: CPointer<ByteVar>?, capacity: Int): Int =
     copyString(session, output, capacity) {
@@ -234,6 +252,15 @@ fun nwCopySelectedTitle(session: COpaquePointer?, output: CPointer<ByteVar>?, ca
 @CName("nw_copy_selected_author")
 fun nwCopySelectedAuthor(session: COpaquePointer?, output: CPointer<ByteVar>?, capacity: Int): Int =
     copyString(session, output, capacity) { it.controller.state.value.selectedEntry?.song?.author.orEmpty() }
+
+@CName("nw_copy_song_json")
+fun nwCopySongJson(session: COpaquePointer?, output: CPointer<ByteVar>?, capacity: Int): Int =
+    copyString(session, output, capacity) {
+        val state = it.controller.state.value
+        val entry = state.selectedEntry ?: return@copyString ""
+        val timeline = state.timeline ?: return@copyString ""
+        buildSongDumpJson(entry, timeline)
+    }
 
 @CName("nw_copy_error")
 fun nwCopyError(session: COpaquePointer?, output: CPointer<ByteVar>?, capacity: Int): Int =

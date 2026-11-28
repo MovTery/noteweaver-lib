@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 kotlin {
@@ -25,6 +26,7 @@ kotlin {
             implementation(project(":core"))
             implementation(project(":platform-windows"))
             implementation(project(":provider-minecraft"))
+            implementation(libs.kotlinx.serialization.json)
         }
         val mingwX64Test by getting {
             dependencies {
