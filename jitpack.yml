@@ -2,5 +2,9 @@ jdk: 17
 before_install:
   - yes | sdkmanager --licenses > /dev/null || true
   - yes | sdkmanager "platforms;android-37" > /dev/null || true
+# Publish only the JVM/AAR variants explicitly: the aggregate publishToMavenLocal
+# would also build the mingwX64 klib variants, whose K/N interop cannot run on
+# JitPack's Linux containers (libclang requires a newer glibc). Native consumers
+# take binaries from GitHub Releases instead.
 install:
-  - ./gradlew publishToMavenLocal --no-daemon
+  - ./gradlew :core:publishJvmPublicationToMavenLocal :core:publishKotlinMultiplatformPublicationToMavenLocal :provider-minecraft:publishJvmPublicationToMavenLocal :provider-minecraft:publishKotlinMultiplatformPublicationToMavenLocal :platform-windows:publishJvmPublicationToMavenLocal :platform-windows:publishKotlinMultiplatformPublicationToMavenLocal :platform-android:publishReleasePublicationToMavenLocal --no-daemon
