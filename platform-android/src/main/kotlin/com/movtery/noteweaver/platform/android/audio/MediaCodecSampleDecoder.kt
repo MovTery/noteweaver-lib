@@ -55,7 +55,13 @@ class MediaCodecSampleDecoder(
     private val codecSlots = Semaphore(CODEC_CONCURRENCY)
 
     override suspend fun decode(file: Path): DecodedSample? = codecSlots.withPermit {
-        withContext(ioDispatcher) { decodeTrack(file) }
+        val start = System.nanoTime()
+        val result = withContext(ioDispatcher) { decodeTrack(file) }
+        logger.info(
+            TAG,
+            "decode ${file.name}: ${result?.pcm?.size ?: -1} frames in ${(System.nanoTime() - start) / 1_000_000}ms"
+        )
+        result
     }
 
     private suspend fun decodeTrack(file: Path): DecodedSample? {
@@ -138,8 +144,9 @@ class MediaCodecSampleDecoder(
             decoder.start()
 
             coroutineScope {
-                // 看门狗：无进展时让完成信号失败，喂入循环经 select 解除阻塞
-                launch {
+                // 看门狗：无进展时让完成信号失败，喂入循环经 select 解除阻塞；
+                // 解码结束时必须取消，否则 while(true) 循环会拖住整个 coroutineScope
+                val watchdog = launch {
                     val stallNanos = stallTimeoutMs * 1_000_000L
                     while (true) {
                         delay(WATCHDOG_INTERVAL_MS)
@@ -156,41 +163,45 @@ class MediaCodecSampleDecoder(
                     }
                 }
 
-                var inputEos = false
-                while (!inputEos) {
-                    currentCoroutineContext().ensureActive()
-                    // 输出已结束（EOS 或错误）时停止喂入
-                    if (completion.isCompleted) break
-                    // 完成信号与输入槽位一起等待：错误或提前 EOS 时不会卡死在 receive
-                    val index = select<Int?> {
-                        completion.onAwait { null }
-                        inputSlots.onReceive { it }
-                    } ?: break
-                    lastProgress.set(System.nanoTime())
-                    val inputBuffer = decoder.getInputBuffer(index)!!
-                    val size = extractor.readSampleData(inputBuffer, 0)
-                    if (size < 0) {
-                        decoder.queueInputBuffer(
-                            index,
-                            0,
-                            0,
-                            0,
-                            MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                        )
-                        inputEos = true
-                    } else {
-                        decoder.queueInputBuffer(
-                            index,
-                            0,
-                            size,
-                            extractor.sampleTime,
-                            0
-                        )
-                        extractor.advance()
+                try {
+                    var inputEos = false
+                    while (!inputEos) {
+                        currentCoroutineContext().ensureActive()
+                        // 输出已结束（EOS 或错误）时停止喂入
+                        if (completion.isCompleted) break
+                        // 完成信号与输入槽位一起等待：错误或提前 EOS 时不会卡死在 receive
+                        val index = select<Int?> {
+                            completion.onAwait { null }
+                            inputSlots.onReceive { it }
+                        } ?: break
+                        lastProgress.set(System.nanoTime())
+                        val inputBuffer = decoder.getInputBuffer(index)!!
+                        val size = extractor.readSampleData(inputBuffer, 0)
+                        if (size < 0) {
+                            decoder.queueInputBuffer(
+                                index,
+                                0,
+                                0,
+                                0,
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
+                            inputEos = true
+                        } else {
+                            decoder.queueInputBuffer(
+                                index,
+                                0,
+                                size,
+                                extractor.sampleTime,
+                                0
+                            )
+                            extractor.advance()
+                        }
                     }
+                    // 等待输出 EOS；codec 错误与看门狗触发经异常退出
+                    completion.await()
+                } finally {
+                    watchdog.cancel()
                 }
-                // 等待输出 EOS；codec 错误与看门狗触发经异常退出
-                completion.await()
             }
 
             currentCoroutineContext().ensureActive()
