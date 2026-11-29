@@ -80,7 +80,9 @@ class MinecraftSoundProvider(
 
     /** 列出当前 assets 目录中的有效索引，按优先级从高到低排序。 */
     suspend fun listTaggedIndexes(): List<TaggedAssetIndex> = withContext(ioDispatcher) {
-        readTaggedIndexes(_config.value.assetsDirectory)
+        listIndexFiles(_config.value.assetsDirectory).mapNotNull { (_, file) ->
+            taggedIndexFor(file)
+        }
     }
 
     /** 解析请求音源；失败槽位进入 [SoundResolution.missing] */
@@ -97,8 +99,8 @@ class MinecraftSoundProvider(
             val config = _config.value
             val assetsDir = config.assetsDirectory
             val resourcesDir = config.gameHome / "resources"
-            val indexes = readTaggedIndexes(assetsDir).let { all ->
-                config.pinnedVersion?.let { pinned -> all.filter { it.versionId == pinned } } ?: all
+            val indexFiles = listIndexFiles(assetsDir).let { all ->
+                config.pinnedVersion?.let { pinned -> all.filter { it.first == pinned } } ?: all
             }
             val pendingVanilla = request.instruments.toMutableSet()
             val pendingCustom = request.customInstruments.toMutableList()
@@ -106,9 +108,11 @@ class MinecraftSoundProvider(
                 pendingVanilla.size + pendingCustom.size
             )
 
-            for (tagged in indexes) {
+            for ((_, indexFile) in indexFiles) {
                 currentCoroutineContext().ensureActive()
                 if (pendingVanilla.isEmpty() && pendingCustom.isEmpty()) break
+                // 索引按需解析：找到全部待解析音源即停，不提前解析所有版本的索引
+                val tagged = taggedIndexFor(indexFile) ?: continue
 
                 val vanillaIterator = pendingVanilla.iterator()
                 while (vanillaIterator.hasNext()) {
@@ -158,7 +162,8 @@ class MinecraftSoundProvider(
             MinecraftSoundResolution(sounds, missing)
         }
 
-    private suspend fun readTaggedIndexes(assetsDir: Path): List<TaggedAssetIndex> {
+    /** 列出 assets/indexes 下的索引文件，按版本从新到旧排序；不解析文件内容 */
+    private suspend fun listIndexFiles(assetsDir: Path): List<Pair<String, Path>> {
         val indexesDir = assetsDir / "indexes"
         val files = try {
             providerFileSystem.list(indexesDir)
@@ -167,18 +172,18 @@ class MinecraftSoundProvider(
             logger.warning(TAG, "index dir missing or unreadable: $indexesDir")
             emptyList()
         }
-        val result = ArrayList<TaggedAssetIndex>(files.size)
-        for (file in files) {
-            currentCoroutineContext().ensureActive()
-            val cacheKey = file.cacheKey()
-            val cached = cacheMutex.withLock { indexCache[cacheKey] }
-            val parsed = cached ?: parseIndex(file)?.also { index ->
-                cacheMutex.withLock { indexCache[cacheKey] = index }
-            }
-            if (parsed != null) result += parsed
-        }
-        return result.sortedWith { a, b ->
-            AssetVersionComparator.compareDescending(a.versionId, b.versionId)
+        return files
+            .map { it.name.removeSuffix(".json") to it }
+            .sortedWith { (a, _), (b, _) -> AssetVersionComparator.compareDescending(a, b) }
+    }
+
+    /** 解析单个索引；带缓存，解析失败返回 null */
+    private suspend fun taggedIndexFor(file: Path): TaggedAssetIndex? {
+        currentCoroutineContext().ensureActive()
+        val cacheKey = file.cacheKey()
+        val cached = cacheMutex.withLock { indexCache[cacheKey] }
+        return cached ?: parseIndex(file)?.also { index ->
+            cacheMutex.withLock { indexCache[cacheKey] = index }
         }
     }
 
