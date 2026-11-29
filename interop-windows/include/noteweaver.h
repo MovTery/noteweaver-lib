@@ -111,6 +111,8 @@ NW_API int32_t nw_next_song(NwSession* session);
 NW_API int32_t nw_seek_tick(NwSession* session, int32_t tick);
 NW_API int32_t nw_set_playback_mode(NwSession* session, int32_t mode);
 NW_API int32_t nw_set_volume(NwSession* session, float volume);
+/* Empty device_id follows the system default; other values come from nw_copy_output_devices_json. */
+NW_API int32_t nw_set_output_device(NwSession* session, const char* device_id);
 NW_API int32_t nw_clear_error(NwSession* session);
 
 /* struct_size must equal sizeof(NwSnapshot) or sizeof(NwEffects). */
@@ -143,6 +145,8 @@ NW_API int32_t nw_copy_selected_author(NwSession* session, char* output, int32_t
  */
 NW_API int32_t nw_copy_song_json(NwSession* session, char* output, int32_t capacity);
 NW_API int32_t nw_copy_error(NwSession* session, char* output, int32_t capacity);
+/* JSON array of {"id":"stable endpoint ID","name":"display name"} objects. */
+NW_API int32_t nw_copy_output_devices_json(NwSession* session, char* output, int32_t capacity);
 
 #ifdef __cplusplus
 }

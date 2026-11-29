@@ -13,9 +13,17 @@ package com.movtery.noteweaver.platform.windows.audio
  * - [waitForCompletion] 阻塞等待至少一个槽位完成或超时。
  * - [reset] 丢弃全部未播数据（不计入消费），暂停设备。
  */
+internal data class WaveOutRecovery(
+    val opened: Boolean,
+    val discardedFrames: Long
+)
+
 internal interface WaveOutHandle {
     /** 设备打开是否成功。 */
     fun open(): Boolean
+
+    /** 关闭当前设备并在指定 waveOut 设备上重新打开，返回被丢弃的已提交帧数。 */
+    fun reopen(deviceId: UInt): WaveOutRecovery
 
     /** 开始/恢复播放（waveOutRestart）。 */
     fun restart(): Boolean

@@ -1,0 +1,3 @@
+package = com.movtery.noteweaver.platform.windows.audio.bridge
+headers = waveout_device_bridge.h
+headerFilter = waveout_device_bridge.h

@@ -9,12 +9,16 @@ import com.movtery.noteweaver.controller.NbsPlayerController
 import com.movtery.noteweaver.controller.NbsPlayerError
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import com.movtery.noteweaver.platform.windows.WindowsNbsPlayerFactory
+import com.movtery.noteweaver.platform.windows.audio.WaveOutAudioSink
 import com.movtery.noteweaver.provider.minecraft.MinecraftSoundProvider
 import com.movtery.noteweaver.provider.minecraft.MinecraftSoundProviderConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import okio.Path
 import okio.Path.Companion.toPath
 import kotlin.concurrent.Volatile
@@ -33,9 +37,9 @@ internal class NwSession(
     private val sampleBank = WindowsNbsPlayerFactory.createSampleBank(
         logger = NoteWeaverLogger.NOOP
     )
-    private val player = audioSinkFactoryForTest?.let { factory ->
-        WindowsNbsPlayerFactory.createEngine(sampleBank = sampleBank, sink = factory())
-    } ?: WindowsNbsPlayerFactory.createEngine(sampleBank = sampleBank)
+    private val audioSink = audioSinkFactoryForTest?.let { factory -> factory() } ?: WaveOutAudioSink()
+    private val waveOutSink = audioSink as? WaveOutAudioSink
+    private val player = WindowsNbsPlayerFactory.createEngine(sampleBank = sampleBank, sink = audioSink)
 
     val controller = NbsPlayerController(
         player = player,
@@ -58,6 +62,20 @@ internal class NwSession(
     /** @see NbsPlayerController.refreshLibraryWith */
     fun loadLibraryPaths(paths: List<Path>) {
         controller.refreshLibraryWith(paths)
+    }
+
+    fun setOutputDevice(deviceId: String) {
+        waveOutSink?.selectOutputDevice(deviceId)
+    }
+
+    fun outputDevicesJson(): String = waveOutSink?.outputDevices().orEmpty().joinToString(
+        separator = ",",
+        prefix = "[",
+        postfix = "]"
+    ) { device ->
+        val id = Json.encodeToString(JsonPrimitive(device.id))
+        val name = Json.encodeToString(JsonPrimitive(device.name))
+        "{\"id\":$id,\"name\":$name}"
     }
 
     fun errorMessage(): String {

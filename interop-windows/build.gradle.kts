@@ -43,7 +43,10 @@ kotlin {
 val nativeLinkerArgs = listOf(
     "-L${rootProject.file("platform-windows/build/nativeVendor").absolutePath}",
     "-lstb_vorbis",
-    "-lwinmm"
+    "-lwaveout_device_bridge",
+    "-lwinmm",
+    "-lole32",
+    "-luuid"
 )
 tasks.withType(KotlinNativeCompile::class).configureEach {
     for (arg in nativeLinkerArgs) {
@@ -52,6 +55,7 @@ tasks.withType(KotlinNativeCompile::class).configureEach {
 }
 tasks.withType(KotlinNativeLink::class).configureEach {
     dependsOn(":platform-windows:prepareStbVorbis")
+    dependsOn(":platform-windows:prepareWaveOutDevices")
 }
 
 val importLibraries = listOf("Debug" to "debugShared", "Release" to "releaseShared").map { (variant, directory) ->

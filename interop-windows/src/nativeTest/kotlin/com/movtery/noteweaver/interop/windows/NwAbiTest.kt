@@ -127,6 +127,10 @@ class NwAbiTest {
                     }
 
                     assertEquals(NW_OK, nwSetVolume(session, 0.25f))
+                    assertEquals(NW_OK, nwSetOutputDevice(session, "".cstr.ptr))
+                    assertEquals("[]", copyString { output, capacity ->
+                        nwCopyOutputDevicesJson(session, output, capacity)
+                    })
                     assertEquals(NW_OK, nwSetPlaybackMode(session, NW_MODE_REPEAT_ONE.toInt()))
                     await {
                         val snapshot = readSnapshot(session)

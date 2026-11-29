@@ -7,29 +7,29 @@ import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import platform.posix.memcpy
+import platform.posix.usleep
 import platform.windows.HWAVEOUTVar
 import platform.windows.WAVEFORMATEX
 import platform.windows.WAVEHDR
 import platform.windows.WHDR_DONE
 import platform.windows.waveOutClose
 import platform.windows.waveOutOpen
-import platform.windows.waveOutWrite
 import platform.windows.waveOutPause
 import platform.windows.waveOutPrepareHeader
 import platform.windows.waveOutReset
 import platform.windows.waveOutRestart
 import platform.windows.waveOutUnprepareHeader
-import platform.posix.memcpy
-import platform.posix.usleep
+import platform.windows.waveOutWrite
 import kotlin.concurrent.Volatile
 
 private const val TAG = "NbsWaveOut"
@@ -57,7 +57,7 @@ internal class RealWaveOutHandle(
     private val format: WaveOutFormat,
     private val slotCount: Int,
     private val maxFramesPerSlot: Int,
-    private val deviceId: UInt,
+    private var deviceId: UInt,
     private val logger: NoteWeaverLogger
 ) : WaveOutHandle {
     private class Slot(val header: WAVEHDR, val data: CPointer<ByteVar>) {
@@ -106,6 +106,13 @@ internal class RealWaveOutHandle(
         opened = true
         logger.info(TAG, "waveOut opened: ${format.sampleRate}Hz/${format.channels}ch, slots=$slotCount")
         return true
+    }
+
+    override fun reopen(deviceId: UInt): WaveOutRecovery {
+        if (closed) return WaveOutRecovery(opened = false, discardedFrames = 0L)
+        this.deviceId = deviceId
+        val discardedFrames = closeDevice()
+        return WaveOutRecovery(open(), discardedFrames)
     }
 
     override fun restart(): Boolean = callWin("waveOutRestart") { waveOutRestart(waveOutRef.value) }
@@ -183,16 +190,25 @@ internal class RealWaveOutHandle(
     override fun close() {
         if (closed) return
         closed = true
-        if (opened) {
-            waveOutReset(waveOutRef.value)
-            for (slot in slots) {
-                if (slot.frames > 0) {
-                    waveOutUnprepareHeader(waveOutRef.value, slot.header.ptr, sizeOf<WAVEHDR>().toUInt())
-                    slot.frames = 0
-                }
+        closeDevice()
+    }
+
+    /** 关闭当前流但保留对象，以便默认输出设备变化后重新打开。 */
+    private fun closeDevice(): Long {
+        if (!opened) return 0L
+        val discardedFrames = slots.sumOf { it.frames.toLong() }
+        waveOutReset(waveOutRef.value)
+        for (slot in slots) {
+            if (slot.frames > 0) {
+                waveOutUnprepareHeader(waveOutRef.value, slot.header.ptr, sizeOf<WAVEHDR>().toUInt())
+                slot.frames = 0
             }
-            waveOutClose(waveOutRef.value)
         }
+        if (waveOutClose(waveOutRef.value) != 0u) {
+            logger.warning(TAG, "waveOutClose failed during device recovery")
+        }
+        opened = false
+        return discardedFrames
     }
 
     private inline fun callWin(name: String, block: () -> UInt): Boolean {

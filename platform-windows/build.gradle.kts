@@ -1,4 +1,3 @@
-import org.gradle.api.publish.maven.MavenPublication
 import org.jetbrains.kotlin.gradle.tasks.KotlinNativeCompile
 import org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink
 
@@ -33,6 +32,23 @@ val prepareStbVorbis by tasks.registering {
         }.result.get()
         providers.exec {
             commandLine("ar", "rcs", libOut.get().asFile.absolutePath, obj.absolutePath)
+        }.result.get()
+    }
+}
+
+val prepareWaveOutDevices by tasks.registering {
+    val source = vendorDir.resolve("waveout_device_bridge.c")
+    val header = vendorDir.resolve("waveout_device_bridge.h")
+    val objectFile = vendorBuild.map { it.file("waveout_device_bridge.o") }
+    val library = vendorBuild.map { it.file("libwaveout_device_bridge.a") }
+    inputs.files(source, header)
+    outputs.files(objectFile, library)
+    doLast {
+        providers.exec {
+            commandLine("gcc", "-c", "-O2", "-o", objectFile.get().asFile.absolutePath, source.absolutePath)
+        }.result.get()
+        providers.exec {
+            commandLine("ar", "rcs", library.get().asFile.absolutePath, objectFile.get().asFile.absolutePath)
         }.result.get()
     }
 }
@@ -76,6 +92,10 @@ kotlin {
                 defFile = file("src/nativeInterop/cinterop/stb_vorbis.def")
                 includeDirs(vendorDir.absolutePath, vendorBuild.get().asFile.absolutePath)
             }
+            cinterops.create("waveOutDevices") {
+                defFile = file("src/nativeInterop/cinterop/waveOutDevices.def")
+                includeDirs(vendorDir.absolutePath)
+            }
         }
     }
 }
@@ -85,7 +105,14 @@ tasks.named<Test>("jvmTest") {
 }
 
 // 原生可执行需要 stb_vorbis 静态库与 Win32 multimedia 导入库
-val nativeLinkerArgs = listOf("-L${vendorBuild.get().asFile.absolutePath}", "-lstb_vorbis", "-lwinmm")
+val nativeLinkerArgs = listOf(
+    "-L${vendorBuild.get().asFile.absolutePath}",
+    "-lstb_vorbis",
+    "-lwaveout_device_bridge",
+    "-lwinmm",
+    "-lole32",
+    "-luuid"
+)
 tasks.withType(KotlinNativeCompile::class).configureEach {
     for (arg in nativeLinkerArgs) {
         compilerOptions.freeCompilerArgs.addAll("-linker-option", arg)
@@ -94,9 +121,15 @@ tasks.withType(KotlinNativeCompile::class).configureEach {
 
 tasks.withType(KotlinNativeLink::class).configureEach {
     dependsOn(prepareStbVorbis)
+    dependsOn(prepareWaveOutDevices)
 }
 tasks.named("cinteropStbVorbisMingwX64") {
     dependsOn(prepareStbVorbis)
+    dependsOn(prepareWaveOutDevices)
+}
+tasks.named("cinteropWaveOutDevicesMingwX64") {
+    dependsOn(prepareStbVorbis)
+    dependsOn(prepareWaveOutDevices)
 }
 
 val jvmMainCompilation = kotlin.targets.getByName("jvm").compilations.getByName("main")

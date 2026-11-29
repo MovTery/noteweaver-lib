@@ -5,6 +5,7 @@ package com.movtery.noteweaver.platform.windows.audio
 
 import com.movtery.noteweaver.audio.SongTimeline
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
+import platform.windows.WAVE_MAPPER
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -20,12 +21,25 @@ class WaveOutAudioSinkTest {
         var pauseResult = true
         var resetResult = true
         var failSubmitTimes = 0
+        var reopenResult = true
+        var reopenCalls = 0
+        var discardedOnReopen = 0L
+        var lastReopenDeviceId = 0u
         var submittedFrames = 0L
         var completedFrames: Long = 0L
         var closed = false
             private set
 
         override fun open(): Boolean = openResult
+
+        override fun reopen(deviceId: UInt): WaveOutRecovery {
+            reopenCalls++
+            lastReopenDeviceId = deviceId
+            submittedFrames = 0L
+            completedFrames = 0L
+            return WaveOutRecovery(reopenResult && openResult, discardedOnReopen)
+        }
+
         override fun restart(): Boolean = restartResult
         override fun pause(): Boolean = pauseResult
         override fun reset(): Boolean {
@@ -70,8 +84,29 @@ class WaveOutAudioSinkTest {
         private fun capacityBytes(): Long = SongTimeline.BLOCK_FRAMES * 4L * 2
     }
 
-    private fun sinkFor(handle: FakeWaveOutHandle): WaveOutAudioSink =
-        WaveOutAudioSink(handle = handle, logger = NoteWeaverLogger.NOOP)
+    private class FakeWaveOutDeviceProvider : WaveOutDeviceProvider {
+        var defaultId: String? = "default-a"
+        val devices = mutableMapOf<String, UInt>()
+
+        override fun enumerate(): List<WindowsOutputDevice> = devices.map { (id, _) ->
+            WindowsOutputDevice(id, "Device $id")
+        }
+
+        override fun resolve(deviceId: String): UInt? = devices[deviceId]
+
+        override fun defaultDeviceId(): String? = defaultId
+    }
+
+    private fun sinkFor(
+        handle: FakeWaveOutHandle,
+        provider: WaveOutDeviceProvider? = null,
+        clock: () -> ULong = { 0uL }
+    ): WaveOutAudioSink = WaveOutAudioSink(
+        handle = handle,
+        logger = NoteWeaverLogger.NOOP,
+        deviceProvider = provider,
+        clock = clock
+    )
 
     @Test
     fun `failed open reports zero progress`() {
@@ -117,6 +152,99 @@ class WaveOutAudioSinkTest {
         val sink = sinkFor(handle)
 
         assertEquals(0, sink.writeBlocking(ShortArray(SongTimeline.BLOCK_FRAMES * 2), SongTimeline.BLOCK_FRAMES))
+    }
+
+    @Test
+    fun `stalled writes reopen the device and preserve the consumption basis`() {
+        val handle = FakeWaveOutHandle()
+        val sink = sinkFor(handle)
+        val block = SongTimeline.BLOCK_FRAMES
+        assertEquals(block, sink.writeBlocking(ShortArray(block * 2), block))
+
+        handle.failSubmitTimes = 99
+        handle.discardedOnReopen = block.toLong()
+        assertEquals(0, sink.writeBlocking(ShortArray(block * 2), block))
+        assertEquals(1, handle.reopenCalls)
+        assertEquals(block.toLong(), sink.consumedFrames)
+
+        handle.failSubmitTimes = 0
+        assertEquals(block, sink.writeBlocking(ShortArray(block * 2), block))
+    }
+
+    @Test
+    fun `restart failure reopens the device before retrying`() {
+        val handle = FakeWaveOutHandle().apply { restartResult = false }
+        val sink = sinkFor(handle)
+
+        sink.ensureStarted()
+        assertEquals(1, handle.reopenCalls)
+        assertFalse(sink.started)
+
+        handle.restartResult = true
+        sink.ensureStarted()
+        assertTrue(sink.started)
+        assertEquals(1, handle.reopenCalls)
+    }
+
+    @Test
+    fun `flush failure reopens the device and clears the consumption basis`() {
+        val handle = FakeWaveOutHandle().apply { resetResult = false }
+        val sink = sinkFor(handle)
+
+        sink.flush()
+        assertEquals(1, handle.reopenCalls)
+        assertEquals(0L, sink.consumedFrames)
+        assertFalse(sink.started)
+    }
+
+    @Test
+    fun `default device change reopens even when the old device has not failed`() {
+        val handle = FakeWaveOutHandle()
+        val provider = FakeWaveOutDeviceProvider()
+        provider.devices["default-a"] = 0u
+        provider.devices["default-b"] = 2u
+        var now = 0uL
+        val sink = sinkFor(handle, provider) { now }
+
+        sink.ensureStarted()
+        handle.reopenCalls = 0
+
+        provider.defaultId = "default-b"
+        now = 1000uL
+        sink.ensureStarted()
+        assertEquals(1, handle.reopenCalls)
+        assertEquals(2u, handle.lastReopenDeviceId)
+        assertTrue(sink.started)
+    }
+
+    @Test
+    fun `explicit device selection ignores system default changes`() {
+        val handle = FakeWaveOutHandle()
+        val provider = FakeWaveOutDeviceProvider()
+        provider.devices["headphones"] = 2u
+        var now = 0uL
+        val sink = sinkFor(handle, provider) { now }
+
+        sink.selectOutputDevice("headphones")
+        sink.ensureStarted()
+        assertEquals(1, handle.reopenCalls)
+        assertEquals(2u, handle.lastReopenDeviceId)
+
+        provider.defaultId = "default-b"
+        now = 1000uL
+        sink.ensureStarted()
+        assertEquals(1, handle.reopenCalls)
+    }
+
+    @Test
+    fun `missing selected device falls back to the system default`() {
+        val handle = FakeWaveOutHandle()
+        val provider = FakeWaveOutDeviceProvider()
+        val sink = sinkFor(handle, provider)
+
+        sink.selectOutputDevice("removed-device")
+        sink.ensureStarted()
+        assertEquals(WAVE_MAPPER, handle.lastReopenDeviceId)
     }
 
     @Test

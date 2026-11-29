@@ -136,6 +136,12 @@ fun nwSetVolume(session: COpaquePointer?, volume: Float): Int = command(session)
     it.coordinator.setVolume(volume)
 }
 
+@CName("nw_set_output_device")
+fun nwSetOutputDevice(session: COpaquePointer?, deviceId: CPointer<ByteVar>?): Int = command(session) {
+    val id = requireNotNull(deviceId) { "device_id is required" }.toKStringFromUtf8()
+    it.setOutputDevice(id)
+}
+
 @CName("nw_clear_error")
 fun nwClearError(session: COpaquePointer?): Int = command(session) { it.coordinator.clearError() }
 
@@ -286,6 +292,10 @@ fun nwCopySongJson(session: COpaquePointer?, output: CPointer<ByteVar>?, capacit
 @CName("nw_copy_error")
 fun nwCopyError(session: COpaquePointer?, output: CPointer<ByteVar>?, capacity: Int): Int =
     copyString(session, output, capacity) { it.errorMessage() }
+
+@CName("nw_copy_output_devices_json")
+fun nwCopyOutputDevicesJson(session: COpaquePointer?, output: CPointer<ByteVar>?, capacity: Int): Int =
+    copyString(session, output, capacity) { it.outputDevicesJson() }
 
 private inline fun command(session: COpaquePointer?, block: (NwSession) -> Unit): Int {
     if (session == null) return NW_INVALID_ARGUMENT
