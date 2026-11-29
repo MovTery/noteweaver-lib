@@ -37,6 +37,9 @@ val prepareStbVorbis by tasks.registering {
 }
 
 val prepareWaveOutDevices by tasks.registering {
+    // The bridge compiles against Windows headers, so only MinGW hosts can build it;
+    // JVM/AAR/klib publication (Linux CI) never links native targets and skips it.
+    onlyIf { org.jetbrains.kotlin.konan.target.HostManager.hostIsMingw }
     val source = vendorDir.resolve("waveout_device_bridge.c")
     val header = vendorDir.resolve("waveout_device_bridge.h")
     val objectFile = vendorBuild.map { it.file("waveout_device_bridge.o") }
