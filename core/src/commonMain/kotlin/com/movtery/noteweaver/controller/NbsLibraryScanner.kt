@@ -10,6 +10,8 @@ import com.movtery.noteweaver.io.systemFileSystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okio.Path
 
 private const val TAG = "NbsLibrary"
@@ -39,11 +41,18 @@ fun interface NbsLibraryScanner {
 /**
  * 递归扫描目录并预先解析有效 NBS 文件，无效文件只记录日志并跳过。
  * 目录不存在时会先创建；结果按文件名（忽略大小写）排序。
+ *
+ * 已解析的谱面按文件路径 + mtime + 长度缓存复用，未变化的文件刷新时不重读重解析。
  */
 class NbsDirectoryLibraryScanner(
     private val directory: Path,
     private val logger: NoteWeaverLogger = NoteWeaverLogger.NOOP
 ) : NbsLibraryScanner {
+    private data class FileStamp(val lastModified: Long, val length: Long)
+
+    private val cacheMutex = Mutex()
+    private val parseCache = HashMap<Path, Pair<FileStamp, NbsSong>>()
+
     override suspend fun scan(): List<NbsLibraryEntry> {
         systemFileSystem.createDirectories(directory)
         val files = systemFileSystem.listRecursively(directory)
@@ -51,10 +60,12 @@ class NbsDirectoryLibraryScanner(
             .toList()
             .sortedBy { it.name.lowercase() }
         val entries = ArrayList<NbsLibraryEntry>(files.size)
+        val seen = HashSet<Path>()
         for (file in files) {
             currentCoroutineContext().ensureActive()
             try {
-                entries += NbsLibraryEntry(file, NbsParser.parse(file))
+                entries += NbsLibraryEntry(file, parseSong(file))
+                seen += file
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -62,7 +73,25 @@ class NbsDirectoryLibraryScanner(
             }
         }
         currentCoroutineContext().ensureActive()
+        // 清理已移除文件的缓存
+        cacheMutex.withLock { parseCache.keys.retainAll(seen) }
         return entries
+    }
+
+    /** 未变化（mtime 与长度一致）的文件直接复用缓存的解析结果 */
+    private suspend fun parseSong(file: Path): NbsSong {
+        val metadata = systemFileSystem.metadataOrNull(file)
+        val stamp = FileStamp(
+            lastModified = metadata?.lastModifiedAtMillis ?: 0L,
+            length = metadata?.size ?: 0L
+        )
+        val cached = cacheMutex.withLock { parseCache[file] }
+        cached?.let { (cachedStamp, song) ->
+            if (cachedStamp == stamp) return song
+        }
+        val song = NbsParser.parse(file)
+        cacheMutex.withLock { parseCache[file] = stamp to song }
+        return song
     }
 }
 

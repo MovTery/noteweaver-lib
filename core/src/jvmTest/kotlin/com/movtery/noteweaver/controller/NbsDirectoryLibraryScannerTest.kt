@@ -4,6 +4,8 @@
 package com.movtery.noteweaver.controller
 
 import junit.framework.TestCase.assertEquals
+import junit.framework.TestCase.assertNotSame
+import junit.framework.TestCase.assertSame
 import junit.framework.TestCase.assertTrue
 import kotlinx.coroutines.test.runTest
 import okio.Path.Companion.toPath
@@ -33,6 +35,32 @@ class NbsDirectoryLibraryScannerTest {
                 entries.single { it.song.title == "C" }.file.parent!!.toString() ==
                     nested.absolutePath
             )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `unchanged files reuse cached parse results across scans`() = runTest {
+        val directory = Files.createTempDirectory("noteweaver-library").toFile()
+        try {
+            val file = File(directory, "A.nbs")
+            file.writeBytes(nbsBytes("A"))
+            // 刚写完的文件在 Windows 上首次读取的 mtime 可能尚未落定，显式固定以避免时序抖动
+            file.setLastModified(System.currentTimeMillis() - 60_000)
+
+            val scanner = NbsDirectoryLibraryScanner(directory.absolutePath.toPath())
+            val first = scanner.scan()
+            val second = scanner.scan()
+
+            assertSame(first.single().song, second.single().song)
+
+            file.writeBytes(nbsBytes("B"))
+            file.setLastModified(file.lastModified() + 2_000)
+            val third = scanner.scan()
+
+            assertNotSame(first.single().song, third.single().song)
+            assertEquals(listOf("B"), third.map { it.song.title })
         } finally {
             directory.deleteRecursively()
         }
