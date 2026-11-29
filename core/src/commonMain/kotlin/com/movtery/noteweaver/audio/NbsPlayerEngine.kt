@@ -7,6 +7,9 @@ import com.movtery.noteweaver.audio.effects.MasterEffectsConfig
 import com.movtery.noteweaver.diagnostics.NoteWeaverLogger
 import com.movtery.noteweaver.format.NbsSong
 import com.movtery.noteweaver.sound.SoundResolution
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,11 +104,12 @@ class NbsPlayerEngine(
             }
             logger.info(TAG, "custom instruments declared: $declared")
         }
-        val samples = HashMap<Int, DecodedSample?>()
-        for (sound in sounds.sounds) {
-            currentCoroutineContext().ensureActive()
-            samples[sound.instrument] = bank.getSample(sound)
-        }
+        val samples = coroutineScope {
+            // 并发装载全部音源：bank 合并同文件请求，不同文件互不阻塞
+            sounds.sounds.map { sound ->
+                async { sound.instrument to bank.getSample(sound) }
+            }.awaitAll()
+        }.toMap()
         currentCoroutineContext().ensureActive()
         logger.info(
             TAG,
